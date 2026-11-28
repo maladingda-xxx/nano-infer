@@ -1,5 +1,6 @@
 """Load the official single-file Qwen2 Safetensors checkpoint."""
 
+from collections.abc import Callable
 from pathlib import Path
 
 import torch
@@ -10,12 +11,15 @@ from .model import Qwen2Reference
 
 
 @torch.no_grad()
-def load_model(model_dir: Path, device: torch.device, dtype: torch.dtype) -> Qwen2Reference:
+def load_model(
+    model_dir: Path, device: torch.device, dtype: torch.dtype,
+    *, embedding: Callable[[torch.Tensor, torch.Tensor], torch.Tensor] | None = None,
+) -> Qwen2Reference:
     if dtype not in (torch.float32, torch.float16):
         raise ValueError("Reference checkpoints can be loaded in FP32 or FP16")
     config = Qwen2Config.from_file(model_dir / "config.json")
     with torch.device("meta"):
-        model = Qwen2Reference(config).requires_grad_(False)
+        model = Qwen2Reference(config, embedding=embedding).requires_grad_(False)
     expected = model.state_dict()
     weight_path = model_dir / "model.safetensors"
     if not weight_path.is_file():

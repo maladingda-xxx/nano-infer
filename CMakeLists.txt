@@ -17,6 +17,18 @@ target_compile_features(nanoinfer_runtime PUBLIC cxx_std_17)
 set_target_properties(nanoinfer_runtime PROPERTIES CXX_EXTENSIONS NO POSITION_INDEPENDENT_CODE ON)
 target_link_libraries(nanoinfer_runtime PUBLIC CUDA::cudart)
 
+add_library(nanoinfer_ops STATIC src/embedding.cu)
+target_link_libraries(nanoinfer_ops PUBLIC nanoinfer_runtime)
+set_target_properties(nanoinfer_ops PROPERTIES
+    POSITION_INDEPENDENT_CODE ON
+    CUDA_STANDARD 17
+    CUDA_STANDARD_REQUIRED YES
+    CUDA_EXTENSIONS NO)
+
+add_library(nanoinfer_cuda SHARED src/cuda_bridge.cpp)
+target_link_libraries(nanoinfer_cuda PRIVATE nanoinfer_ops)
+set_target_properties(nanoinfer_cuda PROPERTIES CXX_EXTENSIONS NO)
+
 foreach(example IN ITEMS hello_cuda vector_add)
     add_executable(${example} examples/${example}.cu)
     target_include_directories(${example} PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/include")
@@ -39,8 +51,14 @@ if(BUILD_TESTING)
     add_test(NAME runtime_host COMMAND runtime_test host)
     add_test(NAME runtime_cuda COMMAND runtime_test cuda)
 
+    add_executable(embedding_test tests/embedding_test.cpp)
+    target_link_libraries(embedding_test PRIVATE nanoinfer_ops)
+    set_target_properties(embedding_test PROPERTIES CXX_EXTENSIONS NO)
+    add_test(NAME embedding_host COMMAND embedding_test host)
+    add_test(NAME embedding_cuda COMMAND embedding_test cuda)
+
     add_test(NAME hello_cuda COMMAND hello_cuda)
     add_test(NAME vector_add COMMAND vector_add)
-    set_tests_properties(cuda_check runtime_host PROPERTIES LABELS host)
-    set_tests_properties(hello_cuda vector_add runtime_cuda PROPERTIES LABELS gpu)
+    set_tests_properties(cuda_check runtime_host embedding_host PROPERTIES LABELS host)
+    set_tests_properties(hello_cuda vector_add runtime_cuda embedding_cuda PROPERTIES LABELS gpu)
 endif()

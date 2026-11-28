@@ -28,6 +28,18 @@ class CheckpointTests(unittest.TestCase):
             prompt = torch.tensor([[4, 9]])
             torch.testing.assert_close(model(prompt), loaded(prompt), rtol=0, atol=0)
 
+            calls = []
+
+            def gather(ids, weights):
+                calls.append(weights)
+                return weights[ids]
+
+            mixed = load_model(root, torch.device("cpu"), torch.float32, embedding=gather)
+            torch.testing.assert_close(loaded(prompt), mixed(prompt), rtol=0, atol=0)
+            self.assertEqual(len(calls), 1)
+            self.assertIs(calls[0], mixed.model.embed_tokens.weight)
+            self.assertEqual(loaded.state_dict().keys(), mixed.state_dict().keys())
+
             self.assertEqual(read_eos_ids(root, model.config.vocab_size), frozenset({31}))
             (root / "generation_config.json").write_text('{"eos_token_id": [30, 31]}', encoding="utf-8")
             self.assertEqual(read_eos_ids(root, model.config.vocab_size), frozenset({30, 31}))

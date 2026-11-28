@@ -1,6 +1,6 @@
 """Unpadded, full-prefix Qwen2 inference with explicit tensor operations."""
 
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 
 import torch
 from torch import Tensor, nn
@@ -86,11 +86,23 @@ class DecoderBlock(nn.Module):
         return hidden + self.mlp(self.post_attention_layernorm(hidden))
 
 
+class _TokenEmbedding(nn.Embedding):
+    def __init__(self, config: Qwen2Config, gather: Callable[[Tensor, Tensor], Tensor]) -> None:
+        super().__init__(config.vocab_size, config.hidden_size)
+        self.gather = gather
+
+    def forward(self, token_ids: Tensor) -> Tensor:
+        return self.gather(token_ids, self.weight)
+
+
 class Qwen2Decoder(nn.Module):
-    def __init__(self, config: Qwen2Config) -> None:
+    def __init__(self, config: Qwen2Config, embedding: Callable[[Tensor, Tensor], Tensor] | None = None) -> None:
         super().__init__()
         self.config = config
-        self.embed_tokens = nn.Embedding(config.vocab_size, config.hidden_size)
+        self.embed_tokens = (
+            nn.Embedding(config.vocab_size, config.hidden_size)
+            if embedding is None else _TokenEmbedding(config, embedding)
+        )
         self.layers = nn.ModuleList(DecoderBlock(config) for _ in range(config.num_hidden_layers))
         self.norm = RMSNorm(config.hidden_size, config.rms_norm_eps)
 
@@ -105,10 +117,10 @@ class Qwen2Decoder(nn.Module):
 
 
 class Qwen2Reference(nn.Module):
-    def __init__(self, config: Qwen2Config) -> None:
+    def __init__(self, config: Qwen2Config, *, embedding: Callable[[Tensor, Tensor], Tensor] | None = None) -> None:
         super().__init__()
         self.config = config
-        self.model = Qwen2Decoder(config)
+        self.model = Qwen2Decoder(config, embedding)
 
     def forward(self, token_ids: Tensor, *, last_only: bool = False) -> Tensor:
         if token_ids.ndim != 2 or 0 in token_ids.shape or token_ids.dtype != torch.long:
