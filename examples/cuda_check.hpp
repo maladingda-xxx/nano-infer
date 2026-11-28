@@ -1,17 +1,10 @@
 #pragma once
 
-#include <cuda_runtime_api.h>
-
-#include <stdexcept>
-#include <string>
+#include "nanoinfer/cuda_check.hpp"
 
 namespace nanoinfer::example {
 
-inline void check_cuda(cudaError_t status, const char* operation) {
-    if (status != cudaSuccess) {
-        throw std::runtime_error(std::string(operation) + ": " + cudaGetErrorString(status));
-    }
-}
+using ::nanoinfer::check_cuda;
 
 }  // namespace nanoinfer::example
 

@@ -8,8 +8,18 @@ project(NanoInfer LANGUAGES CXX CUDA)
 find_package(CUDAToolkit REQUIRED)
 include(CTest)
 
+add_library(nanoinfer_runtime STATIC
+    src/buffer.cpp
+    src/cuda_execution.cpp
+    src/tensor.cpp)
+target_include_directories(nanoinfer_runtime PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/include")
+target_compile_features(nanoinfer_runtime PUBLIC cxx_std_17)
+set_target_properties(nanoinfer_runtime PROPERTIES CXX_EXTENSIONS NO POSITION_INDEPENDENT_CODE ON)
+target_link_libraries(nanoinfer_runtime PUBLIC CUDA::cudart)
+
 foreach(example IN ITEMS hello_cuda vector_add)
     add_executable(${example} examples/${example}.cu)
+    target_include_directories(${example} PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/include")
     set_target_properties(${example} PROPERTIES
         CUDA_STANDARD 17
         CUDA_STANDARD_REQUIRED YES
@@ -20,10 +30,17 @@ if(BUILD_TESTING)
     add_executable(cuda_check_test tests/cuda_check_test.cpp)
     target_compile_features(cuda_check_test PRIVATE cxx_std_17)
     set_target_properties(cuda_check_test PROPERTIES CXX_EXTENSIONS NO)
-    target_link_libraries(cuda_check_test PRIVATE CUDA::cudart)
+    target_link_libraries(cuda_check_test PRIVATE nanoinfer_runtime)
     add_test(NAME cuda_check COMMAND cuda_check_test)
+
+    add_executable(runtime_test tests/runtime_test.cpp)
+    target_link_libraries(runtime_test PRIVATE nanoinfer_runtime)
+    set_target_properties(runtime_test PROPERTIES CXX_EXTENSIONS NO)
+    add_test(NAME runtime_host COMMAND runtime_test host)
+    add_test(NAME runtime_cuda COMMAND runtime_test cuda)
 
     add_test(NAME hello_cuda COMMAND hello_cuda)
     add_test(NAME vector_add COMMAND vector_add)
-    set_tests_properties(hello_cuda vector_add PROPERTIES LABELS gpu)
+    set_tests_properties(cuda_check runtime_host PROPERTIES LABELS host)
+    set_tests_properties(hello_cuda vector_add runtime_cuda PROPERTIES LABELS gpu)
 endif()

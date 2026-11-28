@@ -13,5 +13,6 @@ ctest --test-dir build --output-on-failure
 - [Environment and build guide](docs/development/environment.md)
 - [Hello CUDA and Vector Add walkthrough](docs/cuda/phase-00-kernels.md)
 - [Phase 1 PyTorch reference setup and verification](docs/development/pytorch-reference.md)
+- [Phase 2 CUDA runtime API and verification](docs/development/cuda-runtime.md)
 - [Constitution](specs/constitution.md)
 - [Master Roadmap](specs/roadmap.md)
