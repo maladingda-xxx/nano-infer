@@ -15,6 +15,7 @@ def main() -> int:
     parser.add_argument("--dtype", choices=("float32", "float16"), default="float32")
     parser.add_argument("--cuda-library", type=Path, help="Use NanoInfer CUDA embedding from this shared library")
     parser.add_argument("--cuda-softmax", action="store_true", help="Use NanoInfer CUDA attention softmax")
+    parser.add_argument("--cuda-transformer", action="store_true", help="Use NanoInfer CUDA transformer operators")
     parser.add_argument("--max-new-tokens", type=int, default=64)
     parser.add_argument("--benchmark", action="store_true", help="Write generation metrics as JSON to stderr")
     args = parser.parse_args()
@@ -28,6 +29,8 @@ def main() -> int:
         parser.error("--cuda-library requires --device cuda")
     if args.cuda_softmax and args.cuda_library is None:
         parser.error("--cuda-softmax requires --cuda-library")
+    if args.cuda_transformer and args.cuda_library is None:
+        parser.error("--cuda-transformer requires --cuda-library")
 
     try:
         import torch
@@ -45,6 +48,7 @@ def main() -> int:
     try:
         embedding = None
         softmax = None
+        operators = None
         if args.cuda_library is not None:
             from nano_infer.cuda import CudaOperators
 
@@ -54,7 +58,10 @@ def main() -> int:
                 softmax = operators.softmax
         tokenizer = load_tokenizer(args.model_dir)
         prompt = encode_prompt(tokenizer, args.prompt).to(device)
-        model = load_model(args.model_dir, device, getattr(torch, args.dtype), embedding=embedding, softmax=softmax)
+        model = load_model(
+            args.model_dir, device, getattr(torch, args.dtype), embedding=embedding, softmax=softmax,
+            operators=operators if args.cuda_transformer else None,
+        )
         eos_ids = read_eos_ids(args.model_dir, model.config.vocab_size)
         tokens = greedy_tokens(model, prompt, args.max_new_tokens, eos_ids)
         if args.benchmark:

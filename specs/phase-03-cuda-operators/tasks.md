@@ -6,8 +6,8 @@
 - [x] T04a Implement Reduce Sum and Max, with two CUDA versions, bridge, tests and benchmark.
 - [x] T04b Implement GEMM and the cuBLAS comparison harness.
 - [x] T05a Implement stable Softmax, opt-in mixed Qwen2 execution, comparisons and benchmark.
-- [ ] T05b Implement RMSNorm, RoPE, SiLU and Fused SwiGLU.
-- [ ] T06 Implement Attention and Argmax and extend mixed execution.
+- [x] T05b Implement RMSNorm, RoPE, SiLU and Fused SwiGLU.
+- [x] T06 Implement Attention and Argmax and extend mixed execution.
 - [ ] T07 Complete target GPU correctness, Compute Sanitizer and performance acceptance.
 
-T02 through T05a track implementation. See [progress](progress.md) for verification status.
+T02 through T06 track implementation. See [progress](progress.md) for verification status.

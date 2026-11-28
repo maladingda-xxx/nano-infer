@@ -47,24 +47,33 @@ CublasGemm::~CublasGemm() noexcept {
 }
 
 void CublasGemm::run(const Tensor& input, const Tensor& weights, Tensor& output) const {
+    const auto dims = detail::check_gemm_tensors(input, weights, output, stream_.device());
+    run(input.data(), weights.data(), output.data(), dims.rows, dims.columns, dims.inner, input.dtype());
+}
+
+void CublasGemm::run(const void* input, const void* weights, void* output, std::size_t rows, std::size_t columns,
+                     std::size_t inner, DType dtype, bool fp32_output) const {
+    if (dtype != DType::Float32 && dtype != DType::Float16) {
+        throw std::invalid_argument("cuBLAS GEMM requires FP32 or FP16 inputs");
+    }
     const auto device = stream_.device();
-    const auto dims = detail::check_gemm_tensors(input, weights, output, device);
-    const auto bytes = static_cast<int>(dtype_size(input.dtype()));
-    if (!detail::prepare_gemm(input.data(), weights.data(), output.data(), dims, bytes, device, stream_.native_handle())) {
+    const auto bytes = static_cast<int>(dtype_size(fp32_output ? DType::Float32 : dtype));
+    if (!detail::prepare_gemm(input, weights, output, {rows, columns, inner}, bytes, device, stream_.native_handle())) {
         return;
     }
 
     const detail::CudaDeviceGuard guard(device);
-    const auto type = input.dtype() == DType::Float16 ? CUDA_R_16F : CUDA_R_32F;
-    const auto m = static_cast<int>(dims.rows);
-    const auto n = static_cast<int>(dims.columns);
-    const auto k = static_cast<int>(dims.inner);
+    const auto type = dtype == DType::Float16 ? CUDA_R_16F : CUDA_R_32F;
+    const auto out_type = fp32_output ? CUDA_R_32F : type;
+    const auto m = static_cast<int>(rows);
+    const auto n = static_cast<int>(columns);
+    const auto k = static_cast<int>(inner);
     constexpr float alpha = 1.0f;
     constexpr float beta = 0.0f;
     // Column-major views compute Y.T = W @ X.T directly into Y's storage.
     check_cublas(cublasGemmEx(handle_, CUBLAS_OP_T, CUBLAS_OP_N, n, m, k,
-                             &alpha, weights.data(), type, k, input.data(), type, k,
-                             &beta, output.data(), type, n, CUBLAS_COMPUTE_32F, CUBLAS_GEMM_DEFAULT),
+                             &alpha, weights, type, k, input, type, k,
+                             &beta, output, out_type, n, CUBLAS_COMPUTE_32F, CUBLAS_GEMM_DEFAULT),
                  "cublasGemmEx");
 }
 

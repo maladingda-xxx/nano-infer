@@ -36,6 +36,20 @@ Expose caller-owned output and stream in C++, with a PyTorch-owned CUDA output a
 
 Compare against `F.softmax(scores, dim=-1, dtype=torch.float32).to(scores.dtype)` on a nondefault CUDA stream. For FP32 use `rtol=2e-5`, `atol=1e-7`. For FP16 use `rtol=1e-3`, `atol=5e-7`. Assert the NaN pattern and exact zeros at masked positions, and check the FP32 sum of stored probabilities for each valid row. Cover rank one, empty dimensions, tails around warp and block boundaries, long rows, grid-stride rows, large logits and Qwen-shaped causal attention. With local Qwen weights, compare first and last decoder block outputs, final logits and eight greedy IDs for two prompts. Use `rtol=5e-4`, `atol=1e-3` for FP32 model tensors and `rtol=2e-2`, `atol=5e-2` for FP16. Run native memcheck and compare event-timed Python calls using decode and prefill shapes. Record the allocation and submission scope of the timings.
 
+## Fifth increment: RMSNorm, RoPE, SiLU and SwiGLU
+
+Use contiguous FP32 or FP16 tensors on one CUDA device and a caller-owned output of the same shape and dtype. RMSNorm reduces the last dimension, using `x * rsqrt(mean(x²) + eps)` in FP32, rounds that value to the input dtype and multiplies by the corresponding element of the rank-one learned weight. The width and finite epsilon must be positive. RoPE accepts `[..., sequence, head_dim]` and same-dtype cosine/sine tables `[sequence, head_dim]`. The head dimension is positive and even. It computes the split-half Qwen rotation with each product rounded to the input dtype before addition. SiLU computes `x / (1 + exp(-x))`. Fused SwiGLU rounds SiLU to the input dtype before multiplying by the same-shape up projection, avoiding an intermediate tensor. Operations with empty leading extents enqueue no work.
+
+Test the formulas against the corresponding eager Reference operations. Exercise both dtypes, non-aligned tails, the Qwen head, hidden and intermediate dimensions, empty tensors and invalid shape, dtype and stream metadata. Sample finite inputs from a normal distribution and use `rtol=2e-5, atol=2e-6` in FP32 and `rtol=2e-3, atol=2e-5` in FP16. Native tests must run under memcheck. Compare event timings to the eager expressions using the same shapes and precision. Add an opt-in mixed Reference path for all four operators (SwiGLU covers SiLU in the model).
+
+## Sixth increment: GQA attention and Argmax
+
+Causal GQA accepts contiguous `Q[B,Hq,Q,D]`, `K[B,Hkv,K,D]`, and `V[B,Hkv,K,D]` in the same CUDA FP32 or FP16 dtype. Query head `h` reads KV head `h / (Hq / Hkv)`. Query `i` can read keys through `query_start + i`. With nonempty queries, those positions must be within the key sequence. The native call uses two caller-owned `[B,Hq,Q,K]` scratch tensors and a query-shaped output. Use FP32 dot products for scores and weighted values. Round the unscaled scores, scaled scores and probabilities to the tensor dtype at the same boundaries as the eager Reference. Empty batches and query sequences enqueue no work. The Phase 3 implementation materializes causal scores and probabilities, establishing a baseline for later KV cache and fusion.
+
+Argmax reduces the last dimension of a contiguous FP32 or FP16 tensor of rank at least one to an INT64 index tensor. A tie chooses the first index. A row with NaNs chooses the first NaN. A zero-width row is invalid and zero leading extents with nonzero width return empty results. The Python bridge can opt into CUDA Argmax during greedy generation.
+
+Verify causal GQA against eager FP32 dot products cast at the same boundaries, using short, non-aligned, decode-offset and Qwen-shaped cases. Use `rtol=4e-5, atol=4e-6` for FP32 and `rtol=3e-3, atol=3e-4` for FP16. Argmax must match PyTorch exactly in ties, NaNs, wide rows and rank-one inputs. Compare eager and mixed real Qwen intermediate outputs, logits and eight greedy IDs per prompt using the existing model tolerances. Run native memcheck and compare event timings to the eager paths at prefill/decode and vocabulary widths.
+
 ## Acceptance
 
 | ID | Required evidence |

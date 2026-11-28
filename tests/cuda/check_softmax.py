@@ -106,7 +106,7 @@ def capture(model, ids):
     return values
 
 
-def check_model(ops, device, model_dir):
+def check_model(ops, device, model_dir, *, transformer=False):
     from nano_infer.reference.checkpoint import load_model, read_eos_ids
     from nano_infer.reference.model import greedy_tokens
     from nano_infer.reference.tokenizer import encode_prompt, load_tokenizer
@@ -119,7 +119,10 @@ def check_model(ops, device, model_dir):
         eos = read_eos_ids(model_dir, eager.config.vocab_size)
         expected = [(capture(eager, ids), list(greedy_tokens(eager, ids, 8, eos))) for ids in prompts]
         del eager
-        mixed = load_model(model_dir, device, dtype, embedding=ops.embedding, softmax=ops.softmax)
+        mixed = load_model(
+            model_dir, device, dtype, embedding=ops.embedding,
+            softmax=None if transformer else ops.softmax, operators=ops if transformer else None,
+        )
         for index, (ids, (expected_values, expected_tokens)) in enumerate(zip(prompts, expected, strict=True)):
             actual = capture(mixed, ids)
             errors = {}

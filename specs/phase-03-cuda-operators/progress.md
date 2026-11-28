@@ -1,6 +1,6 @@
 # Phase 3 Development Progress
 
-The Embedding, Reduce Sum/Max, GEMM and Softmax increments are implemented and verified on the host. Target GPU acceptance remains open. RMSNorm is the next operator.
+The Phase 3 operator code and mixed Reference entry points are implemented. Builds and host checks pass. Target GPU acceptance remains open.
 
 ## Implementation
 
@@ -68,3 +68,17 @@ A CPU trial of the same formula using a rounded reciprocal followed by a multipl
 | A5 | Static resource check pass, target performance pending | `cuobjdump --dump-resource-usage` reported 26 registers per thread and 40 bytes of shared memory per block for both SM 89 Softmax variants, with no local memory. `check_softmax.py benchmark` stopped at CUDA availability. |
 
 The [Softmax runbook](../../docs/cuda/phase-03-softmax.md) lists native, PyTorch, model and timing commands and the mixed CLI invocation. Restricted-session logs use the `codex-softmax-` prefix in `build-phase03/acceptance/`.
+
+## RMSNorm, RoPE, SiLU, SwiGLU, GQA and Argmax
+
+Implemented the remaining standalone operators. The optional `--cuda-transformer` Reference mode uses CUDA RMSNorm, RoPE, SwiGLU, causal GQA and Argmax, with PyTorch projections and residual additions. GQA uses the standalone Softmax and indexes shared KV heads directly.
+
+| ID | Status | Evidence |
+| --- | --- | --- |
+| A1 | Build and host pass, target GPU pending | SM 89 and strict SM 86 builds pass. Host CTest passes 5/5 in each. The full SM 89 run passed five host cases and stopped eight GPU cases at CUDA initialization. |
+| A2 | ABI checks pass, GPU comparison pending | `check_transformer_ops.py host` checks all new exports and host-side validation. CUDA comparison mode stopped at device availability. |
+| A3 | CPU regressions pass, mixed CUDA pending | Eight Reference tests passed, including mixed dispatch with CPU callables and the tied vocabulary projection. The CPU Transformers oracle matched 27 tensors with zero max absolute error and eight greedy IDs per prompt. CUDA model comparison stopped at device availability. |
+| A4 | Blocked | `compute-sanitizer --tool memcheck --leak-check full --error-exitcode 1 ./build-phase03/transformer_ops_test` exited 255 before the first instrumented API. |
+| A5 | Static resource inspection passes, runtime timing pending | SM 89 kernels use 16–40 registers per thread. RMSNorm and Argmax use 36 and 4,096 bytes of shared memory per block respectively. Other new kernels use no shared memory. Benchmark mode stopped at device availability. |
+
+Restricted-session logs use the `codex-transformer-` prefix in `build-phase03/acceptance/`. The [transformer operators runbook](../../docs/cuda/phase-03-transformer-ops.md) contains the target commands. The Phase 3 acceptance checklist remains open until GPU evidence is available.

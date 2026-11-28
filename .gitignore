@@ -3,6 +3,7 @@
 /CMakeUserPresets.json
 /.venv/
 /.cache/reference/
+/.cache/service/
 __pycache__/
 .pytest_cache/
 /models/

@@ -2,17 +2,30 @@
 
 A lightweight, CUDA-native LLM inference engine designed for consumer-grade NVIDIA GPUs.
 
-Phase 0 provides CUDA build and smoke-test examples. Phase 1 provides the verified PyTorch reference for Qwen2.5-0.5B-Instruct. See the [Phase 0](specs/phase-00-initialization/progress.md) and [Phase 1](specs/phase-01-pytorch-reference/progress.md) progress records for the latest verification status.
+NanoInfer runs the local Qwen2.5-0.5B-Instruct checkpoint through an independent PyTorch Reference or a C++/CUDA engine. The native path includes cuBLAS projections, custom operators, contiguous and paged KV caches, and FCFS, static and continuous batching. There is an optional Python SDK and local FastAPI adapter.
+
+**Verification status.** CPU Reference generation and checkpoint inspection have been run with the real weights. Host tests and SM89/SM86 builds pass. Target GPU correctness, profiling and service acceptance remain open. [Master Roadmap](specs/roadmap.md)
+
+## Quick start
 
 ```bash
+mkdir -p build/nvcc-tmp
+export TMPDIR="$PWD/build/nvcc-tmp"
 cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
 cmake --build build
-ctest --test-dir build --output-on-failure
+ctest --test-dir build -L host --output-on-failure
+./build/inspect_checkpoint /path/to/Qwen2.5-0.5B-Instruct
 ```
 
-- [Environment and build guide](docs/development/environment.md)
-- [Hello CUDA and Vector Add walkthrough](docs/cuda/phase-00-kernels.md)
-- [Phase 1 PyTorch reference setup and verification](docs/development/pytorch-reference.md)
-- [Phase 2 CUDA runtime API and verification](docs/development/cuda-runtime.md)
-- [Constitution](specs/constitution.md)
-- [Master Roadmap](specs/roadmap.md)
+- [Environment and build](docs/development/environment.md)
+- [PyTorch Reference and CPU run](docs/development/pytorch-reference.md)
+- [Native runtime, GPU acceptance and profiling](docs/development/native-runtime.md)
+- [SDK and service](docs/development/service.md)
+- [Benchmarks](docs/development/benchmarks.md)
+- [Contributing](CONTRIBUTING.md)
+
+## 中文
+
+NanoInfer 面向消费级 NVIDIA GPU，当前支持 Qwen2.5-0.5B-Instruct。本地权重既可通过 PyTorch Reference 运行，也可用于原生 C++/CUDA 路径。原生实现包含自研算子、cuBLAS 投影、连续与分页 KV Cache、批量调度，以及可选的 Python SDK 和 HTTP 服务。
+
+推荐先用 `inspect_checkpoint` 验证本地权重，再按原生运行手册验收生成、缓存和调度。当前会话已实测真实权重的 CPU 推理。目标 GPU、性能和服务联调仍有待验收。[原生运行手册](docs/development/native-runtime.md) · [项目路线图](specs/roadmap.md)

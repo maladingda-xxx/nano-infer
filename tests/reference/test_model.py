@@ -1,7 +1,10 @@
 import math
 import unittest
+from collections import Counter
+from types import SimpleNamespace
 
 import torch
+from torch.nn import functional as F
 
 from nano_infer.reference.model import (
     DecoderBlock, GroupedQueryAttention, Qwen2Reference, RMSNorm, SwiGLU, apply_rotary,
@@ -73,6 +76,44 @@ class OperatorTests(unittest.TestCase):
 
 
 class ModelTests(unittest.TestCase):
+    @torch.inference_mode()
+    def test_mixed_operators_receive_qwen_layout_and_tied_logits(self) -> None:
+        calls = Counter()
+
+        def record(name, operator):
+            def run(*inputs):
+                self.assertTrue(all(value.is_contiguous() for value in inputs if isinstance(value, torch.Tensor)))
+                calls[name] += 1
+                return operator(*inputs)
+            return run
+
+        def gqa(q, k, v):
+            self.assertEqual(q.shape[1], 4)
+            self.assertEqual(k.shape[1], 2)
+            keys = k.repeat_interleave(2, dim=1)
+            values = v.repeat_interleave(2, dim=1)
+            scores = (q @ keys.transpose(-1, -2)) * q.shape[-1] ** -0.5
+            mask = torch.ones(scores.shape[-2:], dtype=torch.bool).triu(1)
+            return scores.masked_fill(mask, -float("inf")).softmax(dim=-1) @ values
+
+        def norm(values, weight, eps):
+            return values * torch.rsqrt(values.square().mean(dim=-1, keepdim=True) + eps) * weight
+
+        operators = SimpleNamespace(
+            rms_norm=record("rms_norm", norm), rope=record("rope", apply_rotary),
+            gqa_attention=record("gqa", gqa), swiglu=record("swiglu", lambda gate, up: F.silu(gate) * up),
+            argmax=record("argmax", lambda logits: logits.argmax(dim=-1)),
+        )
+        eager = seeded_model()
+        mixed = Qwen2Reference(eager.config, operators=operators).eval()
+        mixed.load_state_dict(eager.state_dict())
+        prompt = torch.tensor([[1, 5, 8]])
+        torch.testing.assert_close(mixed(prompt), eager(prompt), rtol=0, atol=0)
+        layers = eager.config.num_hidden_layers
+        self.assertEqual(calls, {"rms_norm": 2 * layers + 1, "rope": 2 * layers, "gqa": layers, "swiglu": layers})
+        self.assertEqual(list(greedy_tokens(mixed, prompt, 4)), list(greedy_tokens(eager, prompt, 4)))
+        self.assertEqual(calls["argmax"], 4)
+
     @torch.inference_mode()
     def test_forward_tied_logits_and_greedy_decode(self) -> None:
         model = seeded_model()
