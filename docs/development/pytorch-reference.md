@@ -2,6 +2,14 @@
 
 The reference implements unpadded Qwen2 causal inference and greedy generation in PyTorch. Transformers provides tokenization and the parity oracle. See the [acceptance status](../../specs/phase-01-pytorch-reference/progress.md) for results from the development session.
 
+## Offline terminal chat
+
+Once the Python environment and local model are available, run `./chat.sh` from the project root. The launcher uses `$HOME/ai_infra/.venv/bin/python` or the project `.venv/bin/python`, and defaults to `/mnt/e/NanoInfer/models/Qwen2.5-0.5B-Instruct`. It enables offline mode and places cache and temporary files under `.cache/reference`.
+
+Enter a message and press Enter. The session loads the FP32 Reference weights once and includes the conversation history in each prompt. Use `/reset` to clear the history, `/exit` to quit, or Ctrl+C during generation to cancel the current turn. History lives in memory for that session.
+
+Use `--model-dir` or `NANOINFER_QWEN_MODEL` to select a different local checkpoint, and set `NANOINFER_PYTHON` to an absolute executable path to select another Python environment. `--max-new-tokens` defaults to 64. The formatted conversation and reserved reply must together fit within 1,024 tokens or the checkpoint's smaller context limit. For a long conversation, use `/reset` to start a new one.
+
 ## Storage and WSL prerequisites
 
 Use a network-enabled terminal in the `AIInfra` WSL distribution for setup. Its virtual disk is at `E:\AIInfra\wsl\AIInfra\ext4.vhdx` and swap is configured at `E:\AIInfra\wsl\swap.vhdx`. Check the registered location in Windows PowerShell if the distribution has moved. Run `nvidia-smi` in WSL to verify the device, driver and memory before GPU acceptance.
