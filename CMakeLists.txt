@@ -17,7 +17,7 @@ target_compile_features(nanoinfer_runtime PUBLIC cxx_std_17)
 set_target_properties(nanoinfer_runtime PROPERTIES CXX_EXTENSIONS NO POSITION_INDEPENDENT_CODE ON)
 target_link_libraries(nanoinfer_runtime PUBLIC CUDA::cudart)
 
-add_library(nanoinfer_ops STATIC src/embedding.cu)
+add_library(nanoinfer_ops STATIC src/embedding.cu src/reduction.cu)
 target_link_libraries(nanoinfer_ops PUBLIC nanoinfer_runtime)
 set_target_properties(nanoinfer_ops PROPERTIES
     POSITION_INDEPENDENT_CODE ON
@@ -57,8 +57,14 @@ if(BUILD_TESTING)
     add_test(NAME embedding_host COMMAND embedding_test host)
     add_test(NAME embedding_cuda COMMAND embedding_test cuda)
 
+    add_executable(reduction_test tests/reduction_test.cpp)
+    target_link_libraries(reduction_test PRIVATE nanoinfer_ops)
+    set_target_properties(reduction_test PROPERTIES CXX_EXTENSIONS NO)
+    add_test(NAME reduction_host COMMAND reduction_test host)
+    add_test(NAME reduction_cuda COMMAND reduction_test cuda)
+
     add_test(NAME hello_cuda COMMAND hello_cuda)
     add_test(NAME vector_add COMMAND vector_add)
-    set_tests_properties(cuda_check runtime_host embedding_host PROPERTIES LABELS host)
-    set_tests_properties(hello_cuda vector_add runtime_cuda embedding_cuda PROPERTIES LABELS gpu)
+    set_tests_properties(cuda_check runtime_host embedding_host reduction_host PROPERTIES LABELS host)
+    set_tests_properties(hello_cuda vector_add runtime_cuda embedding_cuda reduction_cuda PROPERTIES LABELS gpu)
 endif()

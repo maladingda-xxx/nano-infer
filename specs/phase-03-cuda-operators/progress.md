@@ -1,6 +1,6 @@
 # Phase 3 Development Progress
 
-The Embedding increment is implemented and verified on the host. Target GPU acceptance remains open. The rest of the operators are pending.
+The Embedding and Reduce Sum/Max increments are implemented and verified on the host. Target GPU acceptance remains open. GEMM is the next operator.
 
 ## Implementation
 
@@ -25,4 +25,16 @@ The restricted session has no `/dev/dxg` and `nvidia-smi -L` reports `GPU access
 
 The first SM 86 diagnostic configuration applied `-Wpedantic -Werror` to nvcc's generated host code. GCC rejected the generated line directives during the compiler probe. The rerun retained `-Wall -Wextra -Werror` for nvcc's host compiler and `-Wpedantic` for ordinary C++ files and completed successfully.
 
-The target GPU still needs to run the native cases, FP32/FP16 mixed Qwen comparison, memory checking and measurements. The next implementation is Reduce Sum/Max.
+## Reduce Sum and Max
+
+Implemented last-axis FP32 and FP16 reduction with FP32 accumulation and output. The two versions share the same block and input mapping. The baseline uses shared-memory tree reduction, and the default warp-based version shares one value per warp. Both use the Phase 2 stream and reuse the Python CUDA bridge. The mixed Qwen execution still uses custom Embedding; reductions are available independently for Softmax and RMSNorm development.
+
+| ID | Status | Evidence |
+| --- | --- | --- |
+| A1 | Build and host pass, target GPU pending | `cmake --build` succeeded in `build-phase03` and `build-phase03-sm86`. `cuobjdump --list-elf` confirmed SM 89 and SM 86 in the respective artifacts. The host label passed 4/4 in both builds. Full CTest passed four host cases and failed five GPU cases during CUDA initialization. |
+| A2 | Host checks pass, GPU comparison pending | `check_reduction.py host` checked Python input validation, the shared library symbol and native error propagation. GPU verification stopped at `CUDA is unavailable in this process`. |
+| A3 | Reference regressions pass, mixed GPU acceptance pending | The Embedding bridge host smoke check and all seven Reference unit tests passed. The offline CPU Qwen comparison against Transformers again matched 27 tensors and eight greedy IDs per prompt across two prompts. |
+| A4 | Blocked | `compute-sanitizer --tool memcheck --leak-check full --error-exitcode 1 ./build-phase03/reduction_test cuda` exited 255 before the first instrumented API call. |
+| A5 | Static resource check pass, target performance pending | SM 89 shared-memory tree kernels use 1,024 bytes of shared memory per block and 16 registers per thread. Warp shuffle kernels use 32 bytes and 16 to 17 registers. These are compile-time values. The timing command stopped at GPU availability. |
+
+Restricted-session logs are under `build-phase03/acceptance/` with the `codex-reduction-` prefix. The [target GPU runbook](../../docs/cuda/phase-03-reduction.md) has the native, PyTorch, sanitizer and timing commands. The target still needs Embedding and reduction evidence before Phase 3 acceptance.

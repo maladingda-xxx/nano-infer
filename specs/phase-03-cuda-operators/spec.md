@@ -12,6 +12,14 @@ Given a contiguous row-major weight `[V, H]` and a contiguous signed INT32 or IN
 
 The native operation takes caller-owned output storage, an INT32 device scalar for validation, and a CUDA stream. The caller keeps storage alive and orders consumers on that stream. The operator resets the status, sets it to one if any ID is invalid and writes zero to those rows without reading the weight table. The caller must check completion and status before using the output. The Python bridge raises an exception on invalid IDs and returns the original tensor dtype, using PyTorch-owned CUDA storage and its current stream. The mixed Reference backend is opt-in and covers inference only.
 
+## Second increment: Reduce Sum and Max
+
+Reduce the last dimension of contiguous CUDA FP32 or FP16 input of rank at least one. For shape `[..., H]`, each leading index produces one FP32 result. Sum accumulates in FP32 and an empty row sums to positive zero. Max uses negative infinity as its identity and rejects `H = 0`. A zero leading extent with `H > 0` produces an empty output without a kernel launch. Both operations propagate NaN. Infinities follow floating-point arithmetic for Sum and participate normally in Max. The sign of zero from Max is unspecified.
+
+The native entry point accepts caller-owned output and enqueues work on the supplied CUDA stream. The Python bridge uses the current CUDA stream and returns an FP32 tensor without reading it back. Both entry points offer a shared-memory tree and a two-level warp shuffle implementation. Neither has a backward operation. The mixed Qwen2 path still selects custom Embedding. Reductions are standalone building blocks for later Softmax and RMSNorm increments.
+
+Compare against `torch.sum(values, dim=-1, dtype=torch.float32)` and `torch.amax(values.float(), dim=-1)`. For finite random values sampled near unit scale, allow Sum `rtol=1e-5`, `atol=5e-4` to accommodate a different accumulation order. For exactly representable sums, require exact values. Compare Max numerically exactly and check NaN and infinity classification separately. Cover empty and scalar-output shapes, tails around warp and block boundaries, grid-stride rows, and Qwen widths including hidden size, MLP width and vocabulary. Run native sanitizer tests for both versions and benchmark both using the same inputs, preallocated outputs and event timing.
+
 ## Acceptance
 
 | ID | Required evidence |

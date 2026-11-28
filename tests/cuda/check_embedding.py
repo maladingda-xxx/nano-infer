@@ -4,22 +4,13 @@ import argparse
 import ctypes
 import json
 from pathlib import Path
-from statistics import median
-from time import perf_counter
 
 import torch
 from torch.nn.functional import embedding
 
 from nano_infer.cuda import CudaOperators
 from nano_infer.reference.config import Qwen2Config
-
-
-def require_raises(error_type, fn, *args):
-    try:
-        fn(*args)
-    except error_type:
-        return
-    raise AssertionError(f"Expected {error_type.__name__}")
+from support import measure, require_raises
 
 
 def check_operator(ops, device):
@@ -83,31 +74,6 @@ def check_model(ops, device, model_dir):
                 raise AssertionError(f"Greedy tokens differ for {dtype}, prompt {index}")
             print(f"dtype={dtype} prompt={index} embedding_max_error=0 logits_max_error=0 greedy_tokens={tokens}")
         del mixed
-
-
-def measure(run, warmup, iterations, trials, cuda):
-    for _ in range(warmup):
-        run()
-    torch.cuda.synchronize()
-    elapsed_us = []
-    start = torch.cuda.Event(enable_timing=True)
-    end = torch.cuda.Event(enable_timing=True)
-    for _ in range(trials):
-        if cuda:
-            start.record()
-        else:
-            begin = perf_counter()
-        for _ in range(iterations):
-            run()
-        if cuda:
-            end.record()
-            end.synchronize()
-            total_us = start.elapsed_time(end) * 1000
-        else:
-            torch.cuda.synchronize()
-            total_us = (perf_counter() - begin) * 1_000_000
-        elapsed_us.append(total_us / iterations)
-    return {"median_us": median(elapsed_us), "trial_us": elapsed_us}
 
 
 def benchmark(ops, device, model_dir):
