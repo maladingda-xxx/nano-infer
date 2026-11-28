@@ -6,4 +6,6 @@ The local CPU FP32 comparison ran one warm-up and three trials using eight gener
 
 A clean SM 89 configuration and build in `build-native-clean` passed all seven host CTests. The strict SM 86 build passed the same suite. Python passed 11 host regression tests and the separate real-checkpoint Transformers oracle. Full CTest passed seven host cases and reported eight CUDA initialization failures in the restricted session.
 
-Target native, cuBLAS, scheduler and external backend timings remain open. The workspace has no project license file. Distribution and license selection await an owner decision. No release has been published.
+Target native single-request and scheduler timings are recorded above and in the Phase 5 and 7 records. External backend comparisons, Nsight profiles, license selection and release publication remain open. The workspace has no project license file. Distribution and license selection await an owner decision. No release has been published.
+
+The target GPU now provides native single-request and scheduler measurements: the 256-token cached runs decoded at 108-135 tokens/s, and the eight-request batch reached 86.4 tokens/s with static batching. External-engine comparisons, Nsight profiles, license selection and release publication remain open.

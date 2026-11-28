@@ -601,6 +601,30 @@ Tensor Qwen2Runtime::forward_cached(Qwen2KvCache& cache, const std::vector<std::
     }
 }
 
+std::int64_t Qwen2Runtime::forward_cached_greedy(Qwen2KvCache& cache,
+                                                const std::vector<std::int64_t>& tokens) {
+    impl_->validate_tokens(tokens);
+    if (!cache.impl_ || cache.impl_->owner != impl_->identity) {
+        throw std::invalid_argument("Qwen cache belongs to a different runtime");
+    }
+    if (tokens.size() > cache.capacity() - cache.length()) {
+        throw std::invalid_argument("Qwen cache has insufficient capacity for the append");
+    }
+    const auto committed = cache.blocks_used();
+    try {
+        return impl_->with_device([&] {
+            cache.impl_->prepare_append(tokens.size(), impl_->stream.native_handle());
+            impl_->enqueue(tokens, 1, nullptr, cache.impl_.get());
+            const auto token = impl_->select_token();
+            cache.impl_->length += tokens.size();
+            return token;
+        });
+    } catch (...) {
+        cache.impl_->rollback(committed);
+        throw;
+    }
+}
+
 std::vector<std::int64_t> Qwen2Runtime::generate_cached(const std::vector<std::int64_t>& prompt,
                                                        std::size_t max_new_tokens, GenerationMetrics* metrics,
                                                        bool ignore_eos) {

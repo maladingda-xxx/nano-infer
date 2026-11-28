@@ -44,6 +44,26 @@ compute-sanitizer --tool memcheck --leak-check full --error-exitcode 1 \
 
 The Python comparison checks all decoder blocks, full logits and eight greedy IDs for a Chinese and an English prompt. It also checks the split prefill and decode path against native full-prefix logits. The long run generates 256 tokens three times with EOS disabled. The native cache test checks reset, append, pool exhaustion and interleaved physical pages. The scheduler test checks independent outputs, cancellation, page recovery and an eight-request cohort.
 
+## Chat on the GPU
+
+`./chat.sh` resolves `qwen_chat` from an existing build or configures `build-chat` and builds the target on first use. The process loads the checkpoint once and keeps a 2,048-token contiguous FP16 KV cache. Python applies the local chat template, sends the full conversation token IDs each turn, and detokenizes the per-token JSON events. The native process reuses the longest cached prefix; when the conversation diverges from the cache or the user enters `/reset`, it re-prefills from scratch. Ctrl-C stops the current generation and resets the native cache.
+
+```bash
+./chat.sh
+./chat.sh --cpu
+./chat.sh --max-new-tokens 256 --temperature 0.7 --top-k 50 --top-p 0.9 --seed 7 --metrics
+```
+
+The protocol is also usable directly:
+
+```bash
+model=/mnt/e/NanoInfer/models/Qwen2.5-0.5B-Instruct
+printf '%s\n' 'gen 16 0 0 1 0 3 1 4 7' 'reset' 'exit' | \
+  ./build-chat/qwen_chat chat "$model" fp16 --context 2048
+```
+
+Each `gen` line is `gen MAX_NEW TEMPERATURE TOP_K TOP_P SEED TOKEN_COUNT TOKEN...`. Standard output carries one JSON object per token and a final object with `tokens`, `reused`, `cache_length`, `finish`, `ttft_ms`, `decode_ms`, `tpot_ms`, `cache_bytes` and `workspace_bytes`. Diagnostics go to standard error.
+
 ## Collect baseline metrics and profiles
 
 ```bash

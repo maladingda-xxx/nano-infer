@@ -75,6 +75,8 @@ public:
     Qwen2KvCache make_paged_cache(Qwen2PagedPool& pool, std::size_t capacity) const;
     Tensor forward_cached(Qwen2KvCache& cache, const std::vector<std::int64_t>& tokens, bool last_only = false,
                           std::vector<Tensor>* decoder_outputs = nullptr);
+    // Appends tokens to the cache and returns the greedy next token selected on the device.
+    std::int64_t forward_cached_greedy(Qwen2KvCache& cache, const std::vector<std::int64_t>& tokens);
     std::vector<std::int64_t> generate_cached(const std::vector<std::int64_t>& prompt, std::size_t max_new_tokens,
                                               GenerationMetrics* metrics = nullptr, bool ignore_eos = false);
     std::vector<std::int64_t> decode_batch(const std::vector<Qwen2DecodeInput>& inputs);

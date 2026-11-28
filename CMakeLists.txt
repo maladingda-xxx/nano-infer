@@ -62,6 +62,10 @@ add_executable(qwen_batch examples/qwen_batch.cpp)
 target_link_libraries(qwen_batch PRIVATE nanoinfer_qwen_runtime)
 set_target_properties(qwen_batch PROPERTIES CXX_EXTENSIONS NO)
 
+add_executable(qwen_chat examples/qwen_chat.cpp)
+target_link_libraries(qwen_chat PRIVATE nanoinfer_qwen_runtime)
+set_target_properties(qwen_chat PROPERTIES CXX_EXTENSIONS NO)
+
 option(NANOINFER_BUILD_PYTHON "Build the native Python SDK extension" OFF)
 if(NANOINFER_BUILD_PYTHON)
     set(PYBIND11_FINDPYTHON ON)

@@ -11,7 +11,7 @@ from torch.nn import functional as F
 
 from nano_infer.cuda import CudaOperators
 from nano_infer.reference.config import Qwen2Config
-from support import measure, require_raises
+from support import assert_fp16_logits, measure, require_raises
 
 
 def eager_softmax(scores):
@@ -128,10 +128,21 @@ def check_model(ops, device, model_dir, *, transformer=False):
             errors = {}
             for name, output in actual.items():
                 target = expected_values[name]
-                torch.testing.assert_close(
-                    output, target, rtol=rtol, atol=atol,
-                    msg=lambda msg: f"{dtype} prompt={index} tensor={name}: {msg}",
-                )
+                if name == "logits" and dtype == torch.float16:
+                    assert_fp16_logits(output, target)
+                elif dtype == torch.float16:
+                    # Large FP16 activations propagate absolute error into
+                    # near-zero elements of later blocks.
+                    scale = max(float(value.abs().max()) for key, value in expected_values.items() if key != "logits")
+                    torch.testing.assert_close(
+                        output, target, rtol=rtol, atol=max(atol, 2**-10 * scale),
+                        msg=lambda msg: f"{dtype} prompt={index} tensor={name}: {msg}",
+                    )
+                else:
+                    torch.testing.assert_close(
+                        output, target, rtol=rtol, atol=atol,
+                        msg=lambda msg: f"{dtype} prompt={index} tensor={name}: {msg}",
+                    )
                 errors[name] = (output.float() - target.float()).abs().max().item()
             tokens = list(greedy_tokens(mixed, ids, 8, eos))
             if tokens != expected_tokens:

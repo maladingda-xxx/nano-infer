@@ -4,7 +4,7 @@ The native scheduler accepts request-local random seeds, greedy or temperature s
 
 The optional extension and FastAPI source are implemented. C++ sampling tests pass in both builds. Python routing and text framing tests use a stand-in backend and deterministic dispatcher and pass for completion, cancellation, request isolation and partial UTF-8 handling. The real local tokenizer produced the same chat prompt IDs as the Reference.
 
-The extension configuration stopped at missing Python development headers. The local environment also lacks the pybind11 package, FastAPI, Uvicorn and the OpenAI SDK. The server command stopped at the Uvicorn import. There is no live HTTP or CUDA service result. See the [service runbook](../../docs/development/service.md) for the dependency and verification commands.
+The extension configuration stopped at missing Python development headers. The local environment also lacks the pybind11 package, FastAPI, Uvicorn and the OpenAI SDK. The server command stopped at the Uvicorn import. There is no live HTTP service result. The native GPU chat CLI is implemented and verified below. See the [service runbook](../../docs/development/service.md) for the dependency and verification commands.
 
 ## Local CPU Chat
 
@@ -20,3 +20,11 @@ printf '%s\n' \
 ```
 
 A separate smoke test invoked the launcher from outside the repository with socket creation and connection denied to the child process. Both turns succeeded and end of input exited cleanly. A pseudo-terminal test sent `SIGINT` during generation and verified that the next prompt could still recall the first turn. Missing checkpoint and Python paths and a zero generation limit produced errors. `bash -n chat.sh` and `git diff --check` passed. With the local reference environment, `python -B -m unittest discover -s tests/reference -p 'test_*.py' -v` passed 12 tests. The real-checkpoint `check_qwen.py` comparison passed, with 27 tensors per prompt at zero maximum absolute difference and exact agreement on eight greedy tokens per prompt.
+
+The tokenizer crash was reproduced by writing a trailing, incomplete UTF-8 byte `0xe4` after a Chinese prompt sent after `/reset`. The original launcher raised `TypeError: TextEncodeInput` and exited with code 1. The same visible prompt encoded as valid UTF-8 tokenized and generated normally. The repaired launcher rejects the malformed line, accepts subsequent UTF-8 messages and exits with code 0. A second run supplied an inherited `PYTHONIOENCODING=ascii:strict` and verified the launcher still recovered and recalled a code name across two valid turns. The reference unit suite passed 14 tests, including malformed input and simulated tokenizer input errors.
+
+## Native GPU Chat
+
+`./chat.sh` now discovers or builds `qwen_chat` and defaults to the native FP16 engine with a 2,048-token contiguous KV cache. A two-turn session recalled a code name and reused 33 cached tokens on the second turn, reducing TTFT from 0.24 s to 0.05 s. `/reset` cleared the native cache and the following turn did not recall the code name. A malformed UTF-8 line was rejected without committing the turn and the next valid line produced a reply. Filtered sampling with temperature, top-k, top-p and a fixed seed worked, and `--cpu` still ran the Reference. A 128-token greedy reply in the native chat protocol decoded at 113 tokens/s after a 0.38 s first token.
+
+The Python suite passed 16 tests. The new tests cover the reset and close callbacks and the JSON protocol through a stand-in native process, including the context-limit diagnostic. The optional pybind11 extension and the live HTTP/OpenAI client checks remain blocked by the missing Python development headers and service packages.

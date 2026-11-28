@@ -39,6 +39,19 @@ void check_cache(Qwen2Checkpoint& checkpoint, DType dtype, float rtol, float ato
     require(bytes == 2 * config.num_hidden_layers * config.kv_width() * capacity * sizeof(T), "Wrong cache size");
 
     const auto full = runtime.forward({1, 4, 7, 10});
+    {
+        auto probe = runtime.make_cache(4);
+        const auto greedy = runtime.forward_cached_greedy(probe, {1, 4, 7, 10});
+        const auto* last = static_cast<const T*>(full.data()) + 3 * config.vocab_size;
+        std::size_t best = 0;
+        for (std::size_t i = 1; i < config.vocab_size; ++i) {
+            if (static_cast<float>(last[i]) > static_cast<float>(last[best])) {
+                best = i;
+            }
+        }
+        require(greedy == static_cast<std::int64_t>(best), "Cached greedy token differs from the full-prefix argmax");
+        require(probe.length() == 4, "Cached greedy forward did not commit its tokens");
+    }
     compare_rows<T>(runtime.forward_cached(cache, {1, 4}), full, 0, rtol, atol);
     compare_rows<T>(runtime.forward_cached(cache, {7, 10}), full, 2, rtol, atol);
     require(cache.length() == 4 && cache.size_bytes() == bytes, "Append did not retain the allocation");
