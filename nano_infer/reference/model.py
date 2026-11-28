@@ -35,8 +35,9 @@ def apply_rotary(hidden: Tensor, cosine: Tensor, sine: Tensor) -> Tensor:
 
 
 class GroupedQueryAttention(nn.Module):
-    def __init__(self, config: Qwen2Config) -> None:
+    def __init__(self, config: Qwen2Config, *, softmax: Callable[[Tensor], Tensor] | None = None) -> None:
         super().__init__()
+        self.softmax = softmax
         self.head_dim = config.head_dim
         self.groups = config.num_attention_heads // config.num_key_value_heads
         kv_width = config.num_key_value_heads * self.head_dim
@@ -57,7 +58,10 @@ class GroupedQueryAttention(nn.Module):
 
         scores = (query @ key.transpose(-2, -1)) * self.head_dim ** -0.5
         scores = scores.masked_fill(~allowed, float("-inf"))
-        probabilities = F.softmax(scores, dim=-1, dtype=torch.float32).to(query.dtype)
+        probabilities = (
+            F.softmax(scores, dim=-1, dtype=torch.float32).to(query.dtype)
+            if self.softmax is None else self.softmax(scores.contiguous())
+        )
         attended = (probabilities @ value).transpose(1, 2).reshape(batch, length, width)
         return self.o_proj(attended)
 
@@ -74,10 +78,10 @@ class SwiGLU(nn.Module):
 
 
 class DecoderBlock(nn.Module):
-    def __init__(self, config: Qwen2Config) -> None:
+    def __init__(self, config: Qwen2Config, *, softmax: Callable[[Tensor], Tensor] | None = None) -> None:
         super().__init__()
         self.input_layernorm = RMSNorm(config.hidden_size, config.rms_norm_eps)
-        self.self_attn = GroupedQueryAttention(config)
+        self.self_attn = GroupedQueryAttention(config, softmax=softmax)
         self.post_attention_layernorm = RMSNorm(config.hidden_size, config.rms_norm_eps)
         self.mlp = SwiGLU(config)
 
@@ -96,14 +100,19 @@ class _TokenEmbedding(nn.Embedding):
 
 
 class Qwen2Decoder(nn.Module):
-    def __init__(self, config: Qwen2Config, embedding: Callable[[Tensor, Tensor], Tensor] | None = None) -> None:
+    def __init__(
+        self, config: Qwen2Config, embedding: Callable[[Tensor, Tensor], Tensor] | None = None,
+        *, softmax: Callable[[Tensor], Tensor] | None = None,
+    ) -> None:
         super().__init__()
         self.config = config
         self.embed_tokens = (
             nn.Embedding(config.vocab_size, config.hidden_size)
             if embedding is None else _TokenEmbedding(config, embedding)
         )
-        self.layers = nn.ModuleList(DecoderBlock(config) for _ in range(config.num_hidden_layers))
+        self.layers = nn.ModuleList(
+            DecoderBlock(config, softmax=softmax) for _ in range(config.num_hidden_layers)
+        )
         self.norm = RMSNorm(config.hidden_size, config.rms_norm_eps)
 
     def forward(self, token_ids: Tensor) -> Tensor:
@@ -117,10 +126,13 @@ class Qwen2Decoder(nn.Module):
 
 
 class Qwen2Reference(nn.Module):
-    def __init__(self, config: Qwen2Config, *, embedding: Callable[[Tensor, Tensor], Tensor] | None = None) -> None:
+    def __init__(
+        self, config: Qwen2Config, *, embedding: Callable[[Tensor, Tensor], Tensor] | None = None,
+        softmax: Callable[[Tensor], Tensor] | None = None,
+    ) -> None:
         super().__init__()
         self.config = config
-        self.model = Qwen2Decoder(config, embedding)
+        self.model = Qwen2Decoder(config, embedding, softmax=softmax)
 
     def forward(self, token_ids: Tensor, *, last_only: bool = False) -> Tensor:
         if token_ids.ndim != 2 or 0 in token_ids.shape or token_ids.dtype != torch.long:

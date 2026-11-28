@@ -1,9 +1,9 @@
 #include "reduction_launcher.hpp"
 
 #include "cuda_device_guard.hpp"
+#include "reduction_block.cuh"
 
 #include <cuda_fp16.h>
-#include <math_constants.h>
 
 #include <algorithm>
 #include <limits>
@@ -13,36 +13,12 @@
 namespace nanoinfer {
 namespace {
 
-constexpr unsigned threads = 256;
-constexpr unsigned warp_width = 32;
-constexpr unsigned warps = threads / warp_width;
+using detail::reduction_combine;
+using detail::reduction_identity;
+using detail::reduction_threads;
+using detail::reduction_warps;
+
 constexpr std::size_t max_blocks = 65535;
-
-template <ReductionKind kind>
-__device__ float identity() {
-    if constexpr (kind == ReductionKind::Sum) {
-        return 0.0f;
-    } else {
-        return -CUDART_INF_F;
-    }
-}
-
-template <ReductionKind kind>
-__device__ float combine(float left, float right) {
-    if constexpr (kind == ReductionKind::Sum) {
-        return left + right;
-    } else {
-        return isnan(left) || isnan(right) ? CUDART_NAN_F : fmaxf(left, right);
-    }
-}
-
-template <ReductionKind kind>
-__device__ float reduce_warp(float value) {
-    for (unsigned offset = warp_width / 2; offset > 0; offset /= 2) {
-        value = combine<kind>(value, __shfl_down_sync(0xffffffffu, value, offset));
-    }
-    return value;
-}
 
 template <ReductionKind kind, ReductionAlgorithm algorithm>
 __device__ float reduce_block(float value, float* partials) {
@@ -50,26 +26,15 @@ __device__ float reduce_block(float value, float* partials) {
     if constexpr (algorithm == ReductionAlgorithm::SharedMemory) {
         partials[thread] = value;
         __syncthreads();
-        for (unsigned stride = threads / 2; stride > 0; stride /= 2) {
+        for (unsigned stride = reduction_threads / 2; stride > 0; stride /= 2) {
             if (thread < stride) {
-                partials[thread] = combine<kind>(partials[thread], partials[thread + stride]);
+                partials[thread] = reduction_combine<kind>(partials[thread], partials[thread + stride]);
             }
             __syncthreads();
         }
         return partials[0];
     } else {
-        const unsigned lane = thread % warp_width;
-        value = reduce_warp<kind>(value);
-        if (lane == 0) {
-            partials[thread / warp_width] = value;
-        }
-        __syncthreads();
-
-        if (thread < warp_width) {
-            const float partial = thread < warps ? partials[thread] : identity<kind>();
-            value = reduce_warp<kind>(partial);
-        }
-        return value;
+        return detail::reduce_block_warps<kind>(value, partials);
     }
 }
 
@@ -78,12 +43,12 @@ __device__ float as_float(__half value) { return __half2float(value); }
 
 template <typename Input, ReductionKind kind, ReductionAlgorithm algorithm>
 __global__ void reduce_rows(const Input* input, float* output, std::size_t rows, std::size_t width) {
-    __shared__ float partials[algorithm == ReductionAlgorithm::SharedMemory ? threads : warps];
+    __shared__ float partials[algorithm == ReductionAlgorithm::SharedMemory ? reduction_threads : reduction_warps];
     for (std::size_t row = blockIdx.x; row < rows; row += gridDim.x) {
         const Input* row_input = input + row * width;
-        float value = identity<kind>();
+        float value = reduction_identity<kind>();
         for (std::size_t col = threadIdx.x; col < width; col += blockDim.x) {
-            value = combine<kind>(value, as_float(row_input[col]));
+            value = reduction_combine<kind>(value, as_float(row_input[col]));
         }
 
         const float result = reduce_block<kind, algorithm>(value, partials);
@@ -101,9 +66,11 @@ void dispatch_algorithm(const void* input, float* output, std::size_t rows, std:
     const auto blocks = static_cast<unsigned>(std::min(rows, max_blocks));
     const auto* values = static_cast<const Input*>(input);
     if (algorithm == ReductionAlgorithm::SharedMemory) {
-        reduce_rows<Input, kind, ReductionAlgorithm::SharedMemory><<<blocks, threads, 0, stream>>>(values, output, rows, width);
+        reduce_rows<Input, kind, ReductionAlgorithm::SharedMemory><<<blocks, reduction_threads, 0, stream>>>(
+            values, output, rows, width);
     } else {
-        reduce_rows<Input, kind, ReductionAlgorithm::WarpShuffle><<<blocks, threads, 0, stream>>>(values, output, rows, width);
+        reduce_rows<Input, kind, ReductionAlgorithm::WarpShuffle><<<blocks, reduction_threads, 0, stream>>>(
+            values, output, rows, width);
     }
     NANOINFER_CUDA_CHECK(cudaGetLastError());
 }

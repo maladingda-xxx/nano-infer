@@ -20,6 +20,22 @@ The native entry point accepts caller-owned output and enqueues work on the supp
 
 Compare against `torch.sum(values, dim=-1, dtype=torch.float32)` and `torch.amax(values.float(), dim=-1)`. For finite random values sampled near unit scale, allow Sum `rtol=1e-5`, `atol=5e-4` to accommodate a different accumulation order. For exactly representable sums, require exact values. Compare Max numerically exactly and check NaN and infinity classification separately. Cover empty and scalar-output shapes, tails around warp and block boundaries, grid-stride rows, and Qwen widths including hidden size, MLP width and vocabulary. Run native sanitizer tests for both versions and benchmark both using the same inputs, preallocated outputs and event timing.
 
+## Third increment: GEMM
+
+Compute `Y = X @ W.T` with contiguous row-major `X[M, K]`, `W[N, K]` and `Y[M, N]`. This matches a bias-free Qwen linear projection. Inputs and output use the same FP32 or FP16 dtype. The dot product accumulates in FP32 and rounds once when written to FP16. The scope is finite inputs, one CUDA device, and 32-bit dimensions shared by the custom and cuBLAS paths. A zero output extent enqueues no work. With `K = 0` and nonempty output, write zeros.
+
+Provide a one-thread-per-output baseline and a 16 × 16 shared-memory tiled implementation, plus a separate native cuBLAS backend using `cublasGemmEx`. All use the caller's stream and preallocated output. The cuBLAS handle is owned by a reusable context bound to one stream. The Python bridge exposes the two custom algorithms for direct PyTorch comparisons. The Reference CLI retains its Embedding integration while GEMM is evaluated as a standalone operator.
+
+Verify exact small cases, non-square and non-aligned dimensions, zero extents, invalid metadata, both dtypes and Qwen projection sizes. Compare both kernels to `torch.nn.functional.linear` on FP32 operands with TF32 disabled, casting to the destination dtype. For inputs sampled with standard deviation 0.25 use `rtol=1e-4`, `atol=1e-4` for FP32 and `rtol=1e-3`, `atol=1e-3` for FP16. Check the native cuBLAS path alongside both custom algorithms with a CPU oracle. Run memcheck and benchmark the three backends using the same GPU buffers and CUDA events. Record setup outside the timed region.
+
+## Fourth increment: Softmax
+
+Normalize the last dimension of a contiguous CUDA tensor of rank at least one. For each nonempty row, compute `exp(x[i] - max(x)) / sum(exp(x - max(x)))` in FP32 and convert the result to the input dtype on store. Supported dtypes are FP32 and FP16. The output has the same shape and dtype in distinct storage. A zero extent returns an empty output without a kernel launch. A masked `-inf` receives exactly zero when the row has a finite maximum. Any NaN, any positive infinity or an all-`-inf` row produces NaN at every position, matching the eager Reference.
+
+Expose caller-owned output and stream in C++, with a PyTorch-owned CUDA output and current-stream launch in Python. The Qwen2 Reference can opt into custom Softmax after `masked_fill` via `--cuda-library` and `--cuda-softmax`. The eager path remains the default. The operator is inference-only and does not create a mask or fuse the attention matrix products.
+
+Compare against `F.softmax(scores, dim=-1, dtype=torch.float32).to(scores.dtype)` on a nondefault CUDA stream. For FP32 use `rtol=2e-5`, `atol=1e-7`. For FP16 use `rtol=1e-3`, `atol=5e-7`. Assert the NaN pattern and exact zeros at masked positions, and check the FP32 sum of stored probabilities for each valid row. Cover rank one, empty dimensions, tails around warp and block boundaries, long rows, grid-stride rows, large logits and Qwen-shaped causal attention. With local Qwen weights, compare first and last decoder block outputs, final logits and eight greedy IDs for two prompts. Use `rtol=5e-4`, `atol=1e-3` for FP32 model tensors and `rtol=2e-2`, `atol=5e-2` for FP16. Run native memcheck and compare event-timed Python calls using decode and prefill shapes. Record the allocation and submission scope of the timings.
+
 ## Acceptance
 
 | ID | Required evidence |

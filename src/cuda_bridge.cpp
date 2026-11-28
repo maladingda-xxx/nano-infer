@@ -1,5 +1,7 @@
 #include "embedding_launcher.hpp"
+#include "gemm_launcher.hpp"
 #include "reduction_launcher.hpp"
+#include "softmax_launcher.hpp"
 
 #include <cstdio>
 #include <exception>
@@ -41,5 +43,24 @@ extern "C" int nanoinfer_reduce_last(
                                             static_cast<nanoinfer::ReductionKind>(kind),
                                             static_cast<nanoinfer::ReductionAlgorithm>(algorithm),
                                             nanoinfer::Device::cuda(device_index), stream);
+    }, error, error_size);
+}
+
+extern "C" int nanoinfer_gemm(
+    const void* input, const void* weights, void* output, std::size_t rows, std::size_t columns, std::size_t inner,
+    int element_bytes, int algorithm, int device_index, cudaStream_t stream, char* error, std::size_t error_size) noexcept {
+    return translate_errors([&] {
+        nanoinfer::detail::launch_gemm(input, weights, output, {rows, columns, inner}, element_bytes,
+                                       static_cast<nanoinfer::GemmAlgorithm>(algorithm),
+                                       nanoinfer::Device::cuda(device_index), stream);
+    }, error, error_size);
+}
+
+extern "C" int nanoinfer_softmax_last(
+    const void* input, void* output, std::size_t rows, std::size_t width, int element_bytes,
+    int device_index, cudaStream_t stream, char* error, std::size_t error_size) noexcept {
+    return translate_errors([&] {
+        nanoinfer::detail::launch_softmax(input, output, rows, width, element_bytes,
+                                          nanoinfer::Device::cuda(device_index), stream);
     }, error, error_size);
 }

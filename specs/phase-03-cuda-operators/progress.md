@@ -1,6 +1,6 @@
 # Phase 3 Development Progress
 
-The Embedding and Reduce Sum/Max increments are implemented and verified on the host. Target GPU acceptance remains open. GEMM is the next operator.
+The Embedding, Reduce Sum/Max, GEMM and Softmax increments are implemented and verified on the host. Target GPU acceptance remains open. RMSNorm is the next operator.
 
 ## Implementation
 
@@ -38,3 +38,33 @@ Implemented last-axis FP32 and FP16 reduction with FP32 accumulation and output.
 | A5 | Static resource check pass, target performance pending | SM 89 shared-memory tree kernels use 1,024 bytes of shared memory per block and 16 registers per thread. Warp shuffle kernels use 32 bytes and 16 to 17 registers. These are compile-time values. The timing command stopped at GPU availability. |
 
 Restricted-session logs are under `build-phase03/acceptance/` with the `codex-reduction-` prefix. The [target GPU runbook](../../docs/cuda/phase-03-reduction.md) has the native, PyTorch, sanitizer and timing commands. The target still needs Embedding and reduction evidence before Phase 3 acceptance.
+
+## GEMM
+
+Implemented the one-thread-per-output baseline, the `16 × 16` tiled kernel, and an independently linked cuBLAS backend with a stream-scoped handle. The Python bridge exposes both custom kernels and uses the existing `[N, K]` Qwen projection layout. All backends accumulate in FP32 and return FP32 or FP16 to match the operand dtype. The native comparison uses identical buffers for correctness and timing.
+
+| ID | Status | Evidence |
+| --- | --- | --- |
+| A1 | Build and host pass, target GPU pending | `cmake --build` and host CTest passed in `build-phase03` and `build-phase03-sm86`, with 5/5 host cases in each. `cuobjdump --list-elf` confirmed the configured architectures. `readelf` confirmed that `gemm_test` links cuBLAS and the Python shared library has only the prior CUDA Runtime dependency. The full CTest run passed five host cases and failed six GPU cases during CUDA initialization. |
+| A2 | Host checks pass, GPU comparison pending | `check_gemm.py host` checked library loading, empty-output handling and native error propagation. The PyTorch GPU comparison stopped at `CUDA is unavailable in this process`. |
+| A3 | Reference regressions pass, mixed GPU acceptance pending | Both preceding bridge host checks and all seven Reference tests passed. The CPU `check_qwen.py` matched 27 tensors at zero maximum absolute error and matched eight greedy IDs for each of two prompts. GEMM is available through its standalone API. |
+| A4 | Blocked | `compute-sanitizer --tool memcheck --leak-check full --error-exitcode 1 ./build-phase03/gemm_test cuda` stopped before the first instrumented API call. |
+| A5 | Static resource check pass, target performance pending | `cuobjdump --dump-resource-usage` reported 0 shared bytes and 32–34 registers per thread for the SM 89 naive variants, and 2,112 shared bytes and 38–40 registers per thread for tiled. The `gemm_test benchmark fp16 16 4864 896` invocation stopped at device initialization. |
+
+The restricted-session logs use the `codex-gemm-` prefix in `build-phase03/acceptance/`. The [GEMM runbook](../../docs/cuda/phase-03-gemm.md) lists the target commands and benchmark shapes. Keep the GPU checks open until the target runs all three native paths, the PyTorch comparison and memcheck.
+
+## Softmax
+
+Implemented stable last-axis normalization for FP32 and FP16 with FP32 computation. The native kernel reuses the two-level warp reduction, keeps row statistics in shared memory and enqueues one launch on the caller's stream. The Python bridge uses PyTorch-owned buffers. The mixed Reference can enable the operator at the masked attention score boundary with `--cuda-softmax` and the existing `--cuda-library`.
+
+A CPU trial of the same formula using a rounded reciprocal followed by a multiplication exceeded the model tolerance at seven logits for the FP16 English prompt. Both formulas matched the greedy IDs in that trial. The kernel now divides directly by the FP32 sum to avoid rounding the reciprocal first. In the CPU formula rerun, both prompts and both dtypes passed the original model tolerances and matched all eight greedy IDs per prompt. The two trials are recorded in `codex-softmax-model-cpu-oracle.log`, `codex-softmax-cpu-rounding.log` and `codex-softmax-model-cpu-direct-division.log`. Target GPU results remain pending.
+
+| ID | Status | Evidence |
+| --- | --- | --- |
+| A1 | Build and host pass, target GPU pending | `cmake --build` passed for SM 89 and SM 86 and host CTest passed 5/5 in each build. `cuobjdump --list-elf` confirmed the target architectures. Full CTest passed five host cases and failed seven GPU cases during device initialization before kernel execution. The restricted session has no `/dev/dxg` and NVML reports blocked GPU access. |
+| A2 | ABI checks pass, GPU comparison pending | `check_softmax.py host` checked library loading, CPU rejection, empty input and native validation errors, including buffer-size overflow. The preceding operator ABI checks also passed. `check_softmax.py check` stopped at CUDA availability. |
+| A3 | CPU Reference checks pass, mixed GPU acceptance pending | All seven Reference tests passed. The checkpoint smoke test exercised the injected callable after causal masking in every layer. The independent CPU Transformers comparison again matched 27 tensors with zero max absolute error and eight greedy IDs per prompt for two prompts. The CPU CLI generated a continuation from the local checkpoint and rejected `--cuda-softmax` without its required library. `check_softmax.py model` stopped at CUDA availability. |
+| A4 | Blocked | `compute-sanitizer --tool memcheck --leak-check full --error-exitcode 1 ./build-phase03/softmax_test` exited 255 before the first instrumented API call. |
+| A5 | Static resource check pass, target performance pending | `cuobjdump --dump-resource-usage` reported 26 registers per thread and 40 bytes of shared memory per block for both SM 89 Softmax variants, with no local memory. `check_softmax.py benchmark` stopped at CUDA availability. |
+
+The [Softmax runbook](../../docs/cuda/phase-03-softmax.md) lists native, PyTorch, model and timing commands and the mixed CLI invocation. Restricted-session logs use the `codex-softmax-` prefix in `build-phase03/acceptance/`.

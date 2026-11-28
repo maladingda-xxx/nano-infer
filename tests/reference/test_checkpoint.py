@@ -29,15 +29,26 @@ class CheckpointTests(unittest.TestCase):
             torch.testing.assert_close(model(prompt), loaded(prompt), rtol=0, atol=0)
 
             calls = []
+            masked_scores = []
 
             def gather(ids, weights):
                 calls.append(weights)
                 return weights[ids]
 
-            mixed = load_model(root, torch.device("cpu"), torch.float32, embedding=gather)
+            def normalize(scores):
+                masked_scores.append(scores)
+                return torch.softmax(scores, dim=-1, dtype=torch.float32).to(scores.dtype)
+
+            mixed = load_model(root, torch.device("cpu"), torch.float32, embedding=gather, softmax=normalize)
             torch.testing.assert_close(loaded(prompt), mixed(prompt), rtol=0, atol=0)
             self.assertEqual(len(calls), 1)
             self.assertIs(calls[0], mixed.model.embed_tokens.weight)
+            self.assertEqual(len(masked_scores), model.config.num_hidden_layers)
+            for scores in masked_scores:
+                self.assertEqual(scores.shape, (1, model.config.num_attention_heads, 2, 2))
+                self.assertTrue(scores.is_contiguous())
+                self.assertTrue(torch.isneginf(scores[..., 0, 1]).all())
+                self.assertTrue(torch.isfinite(scores[..., 1, :]).all())
             self.assertEqual(loaded.state_dict().keys(), mixed.state_dict().keys())
 
             self.assertEqual(read_eos_ids(root, model.config.vocab_size), frozenset({31}))
