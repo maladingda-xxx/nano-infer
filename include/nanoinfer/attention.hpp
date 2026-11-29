@@ -5,7 +5,7 @@
 
 namespace nanoinfer {
 
-// Causal GQA over contiguous FP32 or FP16 [batch, head, sequence, head_dim].
+// Causal GQA over contiguous FP32, FP16 or BF16 [batch, head, sequence, head_dim].
 // Key and value share their shape. Output has the query shape. The two scratch
 // buffers are [batch, query_heads, queries, keys]. Keep all storage on the
 // stream device until completion. Output and scratch must be distinct.

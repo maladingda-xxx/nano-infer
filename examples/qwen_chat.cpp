@@ -1,5 +1,6 @@
 #include "nanoinfer/qwen2_runtime.hpp"
 
+#include <cuda_bf16.h>
 #include <cuda_fp16.h>
 
 #include <algorithm>
@@ -141,9 +142,14 @@ std::int64_t select_token(const Tensor& logits, DType dtype, Sampler& sampler) {
     if (dtype == DType::Float32) {
         const auto* data = static_cast<const float*>(logits.data());
         std::copy(data, data + count, values.begin());
-    } else {
+    } else if (dtype == DType::Float16) {
         const auto* data = static_cast<const __half*>(logits.data());
         std::transform(data, data + count, values.begin(), [](__half value) { return __half2float(value); });
+    } else {
+        const auto* data = static_cast<const __nv_bfloat16*>(logits.data());
+        std::transform(data, data + count, values.begin(), [](__nv_bfloat16 value) {
+            return __bfloat162float(value);
+        });
     }
     return sampler.select(values.data(), count);
 }
@@ -211,13 +217,13 @@ int main(int argc, char** argv) {
         std::signal(SIGINT, handle_interrupt);
         if (argc < 4 || std::string_view(argv[1]) != "chat") {
             throw std::invalid_argument(
-                "Usage: qwen_chat chat MODEL_DIR fp32|fp16 [--context MAX_TOKENS]\n"
+                "Usage: qwen_chat chat MODEL_DIR fp32|fp16|bf16 [--context MAX_TOKENS]\n"
                 "Commands on standard input: gen MAX_NEW TEMPERATURE TOP_K TOP_P SEED TOKEN_COUNT TOKEN...\n"
                 "                           reset | exit");
         }
         const std::string_view precision = argv[3];
-        if (precision != "fp16" && precision != "fp32") {
-            throw std::invalid_argument("Qwen runtime precision must be fp32 or fp16");
+        if (precision != "fp16" && precision != "fp32" && precision != "bf16") {
+            throw std::invalid_argument("Qwen runtime precision must be fp32, fp16 or bf16");
         }
         std::size_t context = 2048;
         for (int index = 4; index < argc; ++index) {
@@ -230,7 +236,9 @@ int main(int argc, char** argv) {
         }
 
         Qwen2Checkpoint checkpoint(argv[2]);
-        const auto dtype = precision == "fp16" ? DType::Float16 : DType::Float32;
+        const auto dtype = precision == "fp32" ? DType::Float32
+                         : precision == "bf16" ? DType::BFloat16
+                                               : DType::Float16;
         Qwen2Runtime runtime(checkpoint, nanoinfer::Device::cuda(), dtype);
         const auto& config = runtime.config();
         if (context == 0 || context > config.max_position_embeddings) {

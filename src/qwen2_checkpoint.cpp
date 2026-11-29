@@ -2,6 +2,7 @@
 
 #include "checkpoint_json.hpp"
 
+#include <cuda_bf16.h>
 #include <cuda_fp16.h>
 
 #include <algorithm>
@@ -272,9 +273,12 @@ void read_weight(std::ifstream& stream, const WeightRecord& record, Tensor& host
             const auto value = read_float(chunk.data() + i, record.dtype);
             if (host.dtype() == DType::Float32) {
                 std::memcpy(output, &value, sizeof(value));
-            } else {
+            } else if (host.dtype() == DType::Float16) {
                 const auto half = __float2half_rn(value);
                 std::memcpy(output, &half, sizeof(half));
+            } else {
+                const auto bfloat = __float2bfloat16_rn(value);
+                std::memcpy(output, &bfloat, sizeof(bfloat));
             }
             output += destination_stride;
         }
@@ -385,8 +389,8 @@ const std::vector<std::int64_t>& Qwen2Checkpoint::eos_ids() const noexcept { ret
 std::size_t Qwen2Checkpoint::weight_count() const noexcept { return impl_->weights.size(); }
 
 Tensor Qwen2Checkpoint::load_weight(std::string_view name, DType dtype, Device device) {
-    if (dtype != DType::Float32 && dtype != DType::Float16) {
-        throw std::invalid_argument("Runtime weights must use FP32 or FP16");
+    if (dtype != DType::Float32 && dtype != DType::Float16 && dtype != DType::BFloat16) {
+        throw std::invalid_argument("Runtime weights must use FP32, FP16 or BF16");
     }
     const auto record = impl_->weights.find(name);
     if (record == impl_->weights.end()) {

@@ -21,7 +21,7 @@ struct AttentionDimensions {
 };
 
 void launch_attention(const void* query, const void* key, const void* value, void* scores,
-                      void* probabilities, void* output, AttentionDimensions dims, int element_bytes,
+                      void* probabilities, void* output, AttentionDimensions dims, DType dtype,
                       Device device, cudaStream_t stream);
 
 }  // namespace nanoinfer::detail

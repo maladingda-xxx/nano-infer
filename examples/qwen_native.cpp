@@ -60,17 +60,19 @@ int main(int argc, char** argv) {
         const bool cached_forward = mode == "cached-forward" && argc == 5;
         if (!generation && !forward && !cached_forward) {
             throw std::invalid_argument(
-                "Usage: qwen_native generate MODEL_DIR fp32|fp16 MAX_NEW_TOKENS [--ignore-eos]\n"
-                "       qwen_native generate-cached MODEL_DIR fp32|fp16 MAX_NEW_TOKENS [--ignore-eos]\n"
-                "       qwen_native forward MODEL_DIR fp32|fp16 [TRACE_PATH]\n"
-                "       qwen_native cached-forward MODEL_DIR fp32|fp16 PREFILL_TOKENS\n"
+                "Usage: qwen_native generate MODEL_DIR fp32|fp16|bf16 MAX_NEW_TOKENS [--ignore-eos]\n"
+                "       qwen_native generate-cached MODEL_DIR fp32|fp16|bf16 MAX_NEW_TOKENS [--ignore-eos]\n"
+                "       qwen_native forward MODEL_DIR fp32|fp16|bf16 [TRACE_PATH]\n"
+                "       qwen_native cached-forward MODEL_DIR fp32|fp16|bf16 PREFILL_TOKENS\n"
                 "Input is whitespace-separated token IDs on standard input");
         }
         const std::string_view precision = argv[3];
-        if (precision != "fp16" && precision != "fp32") {
-            throw std::invalid_argument("Qwen runtime precision must be fp32 or fp16");
+        if (precision != "fp16" && precision != "fp32" && precision != "bf16") {
+            throw std::invalid_argument("Qwen runtime precision must be fp32, fp16 or bf16");
         }
-        const auto dtype = precision == "fp16" ? DType::Float16 : DType::Float32;
+        const auto dtype = precision == "fp32" ? DType::Float32
+                         : precision == "bf16" ? DType::BFloat16
+                                               : DType::Float16;
         const auto max_new_tokens = generation ? parse_number<std::size_t>(argv[4]) : 0;
         nanoinfer::Qwen2Checkpoint checkpoint(argv[2]);
         const auto tokens = read_tokens(checkpoint.config());

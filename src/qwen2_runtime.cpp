@@ -9,6 +9,7 @@
 #include "qwen2_kernels.hpp"
 #include "transformer_launcher.hpp"
 
+#include <cuda_bf16.h>
 #include <cuda_fp16.h>
 
 #include <algorithm>
@@ -100,8 +101,8 @@ Layout workspace_layout(const Qwen2Config& config, std::size_t tokens, std::size
 }
 
 int precision_bytes(DType dtype) {
-    if (dtype != DType::Float32 && dtype != DType::Float16) {
-        throw std::invalid_argument("Qwen runtime requires FP32 or FP16");
+    if (dtype != DType::Float32 && dtype != DType::Float16 && dtype != DType::BFloat16) {
+        throw std::invalid_argument("Qwen runtime requires FP32, FP16 or BF16");
     }
     return static_cast<int>(dtype_size(dtype));
 }
@@ -299,12 +300,12 @@ struct Qwen2Runtime::Impl {
             const auto offset = step.offset * columns;
             auto* result = pointer(output, offset);
             auto* packed = rotary ? pointer(Slot::Packed, offset) : result;
-            detail::qwen_pack_projection(projection + offset, bias.data(), packed, step.tokens, heads, width, bytes,
+            detail::qwen_pack_projection(projection + offset, bias.data(), packed, step.tokens, heads, width, dtype,
                                          handle);
             if (rotary) {
                 const auto table_offset = step.offset * width;
                 detail::launch_rope(packed, pointer(Slot::Cosine, table_offset), pointer(Slot::Sine, table_offset),
-                                    result, step.tokens * columns, step.tokens, width, bytes, stream.device(), handle);
+                                    result, step.tokens * columns, step.tokens, width, dtype, stream.device(), handle);
             }
         }
     }
@@ -332,14 +333,14 @@ struct Qwen2Runtime::Impl {
             auto* key_plane = cache->plane(2 * layer_index);
             auto* value_plane = cache->plane(2 * layer_index + 1);
             detail::qwen_append_cache(key, value, key_plane, value_plane, kv_heads, tokens, width, start,
-                                       key_stride, bytes, handle, block_table, block_size);
+                                       key_stride, dtype, handle, block_table, block_size);
             key = key_plane;
             value = value_plane;
         }
         detail::launch_attention(query, key, value, pointer(Slot::Scores), pointer(Slot::Probabilities), attended,
                                  {1, heads, kv_heads, tokens, keys, width, start, key_stride, block_table, block_size},
-                                 bytes, device, handle);
-        detail::qwen_unpack_attention(attended, pointer(Slot::Packed, hidden_offset), tokens, heads, width, bytes, handle);
+                                 dtype, device, handle);
+        detail::qwen_unpack_attention(attended, pointer(Slot::Packed, hidden_offset), tokens, heads, width, dtype, handle);
     }
 
     void run_decoder_layer(std::size_t layer_index, std::size_t tokens, const std::vector<Step>& steps) {
@@ -356,7 +357,7 @@ struct Qwen2Runtime::Impl {
         auto* delta = pointer(Slot::Delta);
 
         launch_rms_norm(activations, layer.attention_norm.data(), normalized, tokens, hidden, config.rms_norm_eps,
-                        bytes, device, handle);
+                        dtype, device, handle);
         project_heads(layer.query, layer.query_bias, tokens, heads, Slot::Query, true, steps);
         project_heads(layer.key, layer.key_bias, tokens, kv_heads, Slot::Key, true, steps);
         project_heads(layer.value, layer.value_bias, tokens, kv_heads, Slot::Value, false, steps);
@@ -364,18 +365,18 @@ struct Qwen2Runtime::Impl {
             attend(layer_index, step);
         }
         gemm.run(pointer(Slot::Packed), layer.attention_out.data(), delta, tokens, hidden, hidden, dtype);
-        detail::qwen_add_residual(activations, delta, tokens * hidden, bytes, handle);
+        detail::qwen_add_residual(activations, delta, tokens * hidden, dtype, handle);
 
         launch_rms_norm(activations, layer.mlp_norm.data(), normalized, tokens, hidden, config.rms_norm_eps,
-                        bytes, device, handle);
+                        dtype, device, handle);
         auto* gate = pointer(Slot::Gate);
         auto* up = pointer(Slot::Up);
         auto* activated = pointer(Slot::Activated);
         gemm.run(normalized, layer.gate.data(), gate, tokens, mlp, hidden, dtype);
         gemm.run(normalized, layer.up.data(), up, tokens, mlp, hidden, dtype);
-        detail::launch_activation(gate, up, activated, tokens * mlp, true, bytes, device, handle);
+        detail::launch_activation(gate, up, activated, tokens * mlp, true, dtype, device, handle);
         gemm.run(activated, layer.down.data(), delta, tokens, hidden, mlp, dtype);
-        detail::qwen_add_residual(activations, delta, tokens * hidden, bytes, handle);
+        detail::qwen_add_residual(activations, delta, tokens * hidden, dtype, handle);
     }
 
     void reserve(std::size_t size) {
@@ -405,7 +406,7 @@ struct Qwen2Runtime::Impl {
         for (const auto& step : steps) {
             const auto table_offset = step.offset * config.head_dim();
             detail::qwen_rotary_tables(pointer(Slot::Cosine, table_offset), pointer(Slot::Sine, table_offset),
-                                       step.tokens, config.head_dim(), step.start(), config.rope_theta, bytes, handle);
+                                       step.tokens, config.head_dim(), step.start(), config.rope_theta, dtype, handle);
         }
         for (std::size_t i = 0; i < layers.size(); ++i) {
             run_decoder_layer(i, tokens, steps);
@@ -415,7 +416,7 @@ struct Qwen2Runtime::Impl {
         }
 
         launch_rms_norm(pointer(Slot::Hidden), final_norm.data(), pointer(Slot::Normalized), tokens, hidden,
-                        config.rms_norm_eps, bytes, device, handle);
+                        config.rms_norm_eps, dtype, device, handle);
         const auto* projected = pointer(Slot::Normalized, (tokens - output_rows) * hidden);
         if (steps.size() > 1) {
             for (std::size_t i = 0; i < steps.size(); ++i) {
@@ -438,7 +439,7 @@ struct Qwen2Runtime::Impl {
     void select_tokens(std::int64_t* output, std::size_t rows) {
         const auto handle = stream.native_handle();
         auto* next = static_cast<std::int64_t*>(pointer(Slot::Next));
-        detail::launch_argmax(pointer(Slot::Logits), next, rows, config.vocab_size, bytes, stream.device(), handle);
+        detail::launch_argmax(pointer(Slot::Logits), next, rows, config.vocab_size, dtype, stream.device(), handle);
         NANOINFER_CUDA_CHECK(cudaMemcpyAsync(output, next, rows * sizeof(std::int64_t), cudaMemcpyDeviceToHost, handle));
         stream.synchronize();
     }
@@ -455,9 +456,16 @@ struct Qwen2Runtime::Impl {
         if (dtype == DType::Float32) {
             return sampler.select(static_cast<const float*>(host.data()), count);
         }
-        const auto* half = static_cast<const __half*>(host.data());
         std::vector<float> values(count);
-        std::transform(half, half + count, values.begin(), [](const __half value) { return __half2float(value); });
+        if (dtype == DType::Float16) {
+            const auto* half = static_cast<const __half*>(host.data());
+            std::transform(half, half + count, values.begin(), [](const __half value) { return __half2float(value); });
+        } else {
+            const auto* bfloat = static_cast<const __nv_bfloat16*>(host.data());
+            std::transform(bfloat, bfloat + count, values.begin(), [](const __nv_bfloat16 value) {
+                return __bfloat162float(value);
+            });
+        }
         return sampler.select(values.data(), count);
     }
 

@@ -3,6 +3,7 @@
 #include "cuda_device_guard.hpp"
 #include "reduction_block.cuh"
 
+#include <cuda_bf16.h>
 #include <cuda_fp16.h>
 
 #include <algorithm>
@@ -57,9 +58,10 @@ __global__ void softmax_rows(const Value* input, Value* output, std::size_t rows
 }  // namespace
 
 void detail::launch_softmax(const void* input, void* output, std::size_t rows, std::size_t width,
-                            int element_bytes, Device device, cudaStream_t stream) {
-    if (!device.is_cuda() || (element_bytes != sizeof(float) && element_bytes != sizeof(__half))) {
-        throw std::invalid_argument("Softmax requires CUDA FP32 or FP16 input");
+                            DType dtype, Device device, cudaStream_t stream) {
+    if (!device.is_cuda() ||
+        (dtype != DType::Float32 && dtype != DType::Float16 && dtype != DType::BFloat16)) {
+        throw std::invalid_argument("Softmax requires CUDA FP32, FP16 or BF16 input");
     }
     if (rows == 0 || width == 0) {
         return;
@@ -67,18 +69,26 @@ void detail::launch_softmax(const void* input, void* output, std::size_t rows, s
     if (input == nullptr || output == nullptr || input == output) {
         throw std::invalid_argument("Softmax requires valid, distinct CUDA buffers");
     }
-    if (width > std::numeric_limits<std::size_t>::max() / static_cast<std::size_t>(element_bytes) / rows) {
+    const auto element_bytes = dtype_size(dtype);
+    if (width > std::numeric_limits<std::size_t>::max() / element_bytes / rows) {
         throw std::overflow_error("Softmax buffer size exceeds size_t");
     }
 
     const CudaDeviceGuard guard(device);
     const auto blocks = static_cast<unsigned>(std::min(rows, max_blocks));
-    if (element_bytes == sizeof(float)) {
-        softmax_rows<<<blocks, reduction_threads, 0, stream>>>(
-            static_cast<const float*>(input), static_cast<float*>(output), rows, width);
-    } else {
-        softmax_rows<<<blocks, reduction_threads, 0, stream>>>(
-            static_cast<const __half*>(input), static_cast<__half*>(output), rows, width);
+    switch (dtype) {
+        case DType::Float32:
+            softmax_rows<<<blocks, reduction_threads, 0, stream>>>(
+                static_cast<const float*>(input), static_cast<float*>(output), rows, width);
+            break;
+        case DType::Float16:
+            softmax_rows<<<blocks, reduction_threads, 0, stream>>>(
+                static_cast<const __half*>(input), static_cast<__half*>(output), rows, width);
+            break;
+        case DType::BFloat16:
+            softmax_rows<<<blocks, reduction_threads, 0, stream>>>(
+                static_cast<const __nv_bfloat16*>(input), static_cast<__nv_bfloat16*>(output), rows, width);
+            break;
     }
     NANOINFER_CUDA_CHECK(cudaGetLastError());
 }
@@ -87,15 +97,15 @@ void softmax_last(const Tensor& input, Tensor& output, const Stream& stream) {
     if (input.device() != stream.device() || output.device() != stream.device()) {
         throw std::invalid_argument("Softmax tensors and stream must use the same CUDA device");
     }
-    if (input.dtype() != DType::Float32 && input.dtype() != DType::Float16) {
-        throw std::invalid_argument("Softmax requires CUDA FP32 or FP16 input");
+    if (input.dtype() != DType::Float32 && input.dtype() != DType::Float16 && input.dtype() != DType::BFloat16) {
+        throw std::invalid_argument("Softmax requires CUDA FP32, FP16 or BF16 input");
     }
     if (input.shape().rank() == 0 || output.shape() != input.shape() || output.dtype() != input.dtype()) {
         throw std::invalid_argument("Softmax expects matching shapes of rank at least one and matching dtypes");
     }
     const auto width = input.shape().extents().back();
     const auto rows = width == 0 ? 0 : input.shape().element_count() / width;
-    detail::launch_softmax(input.data(), output.data(), rows, width, static_cast<int>(dtype_size(input.dtype())),
+    detail::launch_softmax(input.data(), output.data(), rows, width, input.dtype(),
                            stream.device(), stream.native_handle());
 }
 

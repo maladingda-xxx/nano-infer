@@ -12,7 +12,7 @@ Reject malformed UTF-8 terminal input and surface tokenizer input errors as per-
 
 ## Native GPU Chat
 
-Provide a one-command `./chat.sh` path that runs a resident native process with the FP16 weights and a contiguous KV cache. The process loads the checkpoint once, accepts full tokenized conversations, reuses the longest cached prefix, re-prefills when the conversation diverges or after `/reset`, and stops on the checkpoint EOS IDs. Python applies the local chat template and detokenizes the per-token events. A missing `qwen_chat` binary is built on first use with the detected GPU architecture. `--cpu` keeps the CPU Reference path. Context capacity, precision, sampling, generation limit and per-turn cache metrics are configurable.
+Provide a one-command `./chat.sh` path that runs a resident native process with a contiguous KV cache. The launcher prefers Qwen2.5-1.5B-Instruct and selects BF16 for it because its MLP intermediates exceed the FP16 range while BF16 keeps the FP32 exponent range; the 0.5B fallback uses FP16, and FP32 remains available as a fallback. Precision is selected from the checkpoint width unless explicitly overridden. The process loads the checkpoint once, accepts full tokenized conversations, reuses the longest cached prefix, re-prefills when the conversation diverges or after `/reset`, and stops on the checkpoint EOS IDs. Python applies the local chat template and detokenizes the per-token events. A missing `qwen_chat` binary is built on first use with the detected GPU architecture. `--cpu` keeps the CPU Reference path. Context capacity, precision, sampling, generation limit and per-turn cache metrics are configurable.
 
 ## Acceptance
 
@@ -23,3 +23,4 @@ Provide a one-command `./chat.sh` path that runs a resident native process with 
 - Run the launcher against the real local checkpoint and verify a context-dependent follow-up, reset, and clean exit. Verify an invalid local path and an over-limit message produce actionable errors. Reuse the existing Python environment and keep runtime files on the project filesystem.
 - Send a malformed UTF-8 line followed by a valid UTF-8 line through the launcher after `/reset`. Check for an input diagnostic, a reply to the valid line, and a clean exit.
 - Run `./chat.sh` for a multi-turn GPU conversation. Confirm the second turn reuses cached tokens, `/reset` clears the cache and history, malformed input recovers, `/exit` is clean, and `--cpu` still runs the Reference. Check greedy and filtered sampling options.
+- Run the default Qwen2.5-1.5B checkpoint and confirm automatic BF16 selection, BF16 layer/top-64/cached checks against the Reference and Hugging Face, and that the 0.5B checkpoint still selects FP16.

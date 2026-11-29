@@ -33,8 +33,8 @@ class NativeChatSession:
         seed: int = 0,
         tokenizer=None,
     ) -> None:
-        if dtype not in ("fp16", "fp32"):
-            raise ValueError("Native chat dtype must be fp16 or fp32")
+        if dtype not in ("fp16", "fp32", "bf16"):
+            raise ValueError("Native chat dtype must be fp16, fp32 or bf16")
         if type(context) is not int or context < 1:
             raise ValueError("Native chat context must be a positive integer")
         if type(max_new_tokens) is not int or max_new_tokens < 1:

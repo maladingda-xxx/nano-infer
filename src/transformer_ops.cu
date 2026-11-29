@@ -4,6 +4,7 @@
 #include "operator_checks.hpp"
 #include "reduction_block.cuh"
 
+#include <cuda_bf16.h>
 #include <cuda_fp16.h>
 
 #include <algorithm>
@@ -143,33 +144,42 @@ void dispatch_activation(const void* input, const void* up, void* output, std::s
 }  // namespace
 
 void detail::launch_rms_norm(const void* input, const void* weight, void* output, std::size_t rows,
-                             std::size_t width, float epsilon, int element_bytes, Device device, cudaStream_t stream) {
-    check_float_device(device, element_bytes);
+                             std::size_t width, float epsilon, DType dtype, Device device, cudaStream_t stream) {
+    check_float_device(device, dtype);
     if (width == 0 || !(epsilon > 0.0f) || !std::isfinite(epsilon)) {
         throw std::invalid_argument("RMSNorm requires positive width and positive finite epsilon");
     }
     if (rows == 0) {
         return;
     }
+    const auto element_bytes = static_cast<int>(dtype_size(dtype));
     check_output(output, {input, weight});
     checked_product(checked_product(rows, width), element_bytes);
     const CudaDeviceGuard guard(device);
     const auto blocks = row_blocks(rows);
-    if (element_bytes == 4) {
-        normalize_rows<<<blocks, reduction_threads, 0, stream>>>(
-            static_cast<const float*>(input), static_cast<const float*>(weight), static_cast<float*>(output),
-            rows, width, epsilon);
-    } else {
-        normalize_rows<<<blocks, reduction_threads, 0, stream>>>(
-            static_cast<const __half*>(input), static_cast<const __half*>(weight), static_cast<__half*>(output),
-            rows, width, epsilon);
+    switch (dtype) {
+        case DType::Float32:
+            normalize_rows<<<blocks, reduction_threads, 0, stream>>>(
+                static_cast<const float*>(input), static_cast<const float*>(weight), static_cast<float*>(output),
+                rows, width, epsilon);
+            break;
+        case DType::Float16:
+            normalize_rows<<<blocks, reduction_threads, 0, stream>>>(
+                static_cast<const __half*>(input), static_cast<const __half*>(weight), static_cast<__half*>(output),
+                rows, width, epsilon);
+            break;
+        case DType::BFloat16:
+            normalize_rows<<<blocks, reduction_threads, 0, stream>>>(
+                static_cast<const __nv_bfloat16*>(input), static_cast<const __nv_bfloat16*>(weight),
+                static_cast<__nv_bfloat16*>(output), rows, width, epsilon);
+            break;
     }
     NANOINFER_CUDA_CHECK(cudaGetLastError());
 }
 
 void detail::launch_rope(const void* input, const void* cosine, const void* sine, void* output, std::size_t count,
-                         std::size_t length, std::size_t width, int element_bytes, Device device, cudaStream_t stream) {
-    check_float_device(device, element_bytes);
+                         std::size_t length, std::size_t width, DType dtype, Device device, cudaStream_t stream) {
+    check_float_device(device, dtype);
     if (width == 0 || width % 2 != 0) {
         throw std::invalid_argument("RoPE requires a positive even head dimension");
     }
@@ -180,60 +190,84 @@ void detail::launch_rope(const void* input, const void* cosine, const void* sine
     if (table_size == 0 || count % table_size != 0) {
         throw std::invalid_argument("RoPE input must contain complete tables of positions");
     }
+    const auto element_bytes = static_cast<int>(dtype_size(dtype));
     check_output(output, {input, cosine, sine});
     checked_product(count, element_bytes);
     const CudaDeviceGuard guard(device);
     const auto blocks = element_blocks(count);
-    if (element_bytes == 4) {
-        rotate_elements<<<blocks, reduction_threads, 0, stream>>>(
-            static_cast<const float*>(input), static_cast<const float*>(cosine), static_cast<const float*>(sine),
-            static_cast<float*>(output), count, length, width);
-    } else {
-        rotate_elements<<<blocks, reduction_threads, 0, stream>>>(
-            static_cast<const __half*>(input), static_cast<const __half*>(cosine), static_cast<const __half*>(sine),
-            static_cast<__half*>(output), count, length, width);
+    switch (dtype) {
+        case DType::Float32:
+            rotate_elements<<<blocks, reduction_threads, 0, stream>>>(
+                static_cast<const float*>(input), static_cast<const float*>(cosine), static_cast<const float*>(sine),
+                static_cast<float*>(output), count, length, width);
+            break;
+        case DType::Float16:
+            rotate_elements<<<blocks, reduction_threads, 0, stream>>>(
+                static_cast<const __half*>(input), static_cast<const __half*>(cosine), static_cast<const __half*>(sine),
+                static_cast<__half*>(output), count, length, width);
+            break;
+        case DType::BFloat16:
+            rotate_elements<<<blocks, reduction_threads, 0, stream>>>(
+                static_cast<const __nv_bfloat16*>(input), static_cast<const __nv_bfloat16*>(cosine),
+                static_cast<const __nv_bfloat16*>(sine), static_cast<__nv_bfloat16*>(output), count, length, width);
+            break;
     }
     NANOINFER_CUDA_CHECK(cudaGetLastError());
 }
 
 void detail::launch_activation(const void* input, const void* up, void* output, std::size_t count, bool fused,
-                               int element_bytes, Device device, cudaStream_t stream) {
-    check_float_device(device, element_bytes);
+                               DType dtype, Device device, cudaStream_t stream) {
+    check_float_device(device, dtype);
     if (count == 0) {
         return;
     }
+    const auto element_bytes = static_cast<int>(dtype_size(dtype));
     check_output(output, {input});
     if (fused) {
         check_output(output, {up});
     }
     checked_product(count, element_bytes);
     const CudaDeviceGuard guard(device);
-    if (element_bytes == 4) {
-        dispatch_activation<float>(input, up, output, count, fused, stream);
-    } else {
-        dispatch_activation<__half>(input, up, output, count, fused, stream);
+    switch (dtype) {
+        case DType::Float32:
+            dispatch_activation<float>(input, up, output, count, fused, stream);
+            break;
+        case DType::Float16:
+            dispatch_activation<__half>(input, up, output, count, fused, stream);
+            break;
+        case DType::BFloat16:
+            dispatch_activation<__nv_bfloat16>(input, up, output, count, fused, stream);
+            break;
     }
     NANOINFER_CUDA_CHECK(cudaGetLastError());
 }
 
 void detail::launch_argmax(const void* input, std::int64_t* output, std::size_t rows, std::size_t width,
-                           int element_bytes, Device device, cudaStream_t stream) {
-    check_float_device(device, element_bytes);
+                           DType dtype, Device device, cudaStream_t stream) {
+    check_float_device(device, dtype);
     if (width == 0 || width > static_cast<std::size_t>(INT64_MAX)) {
         throw std::invalid_argument("Argmax requires a positive last dimension that fits INT64");
     }
     if (rows == 0) {
         return;
     }
+    const auto element_bytes = static_cast<int>(dtype_size(dtype));
     check_output(output, {input});
     checked_product(checked_product(rows, width), element_bytes);
     checked_product(rows, sizeof(std::int64_t));
     const CudaDeviceGuard guard(device);
     const auto blocks = row_blocks(rows);
-    if (element_bytes == 4) {
-        argmax_rows<<<blocks, reduction_threads, 0, stream>>>(static_cast<const float*>(input), output, rows, width);
-    } else {
-        argmax_rows<<<blocks, reduction_threads, 0, stream>>>(static_cast<const __half*>(input), output, rows, width);
+    switch (dtype) {
+        case DType::Float32:
+            argmax_rows<<<blocks, reduction_threads, 0, stream>>>(static_cast<const float*>(input), output, rows, width);
+            break;
+        case DType::Float16:
+            argmax_rows<<<blocks, reduction_threads, 0, stream>>>(static_cast<const __half*>(input), output, rows, width);
+            break;
+        case DType::BFloat16:
+            argmax_rows<<<blocks, reduction_threads, 0, stream>>>(
+                static_cast<const __nv_bfloat16*>(input), output, rows, width);
+            break;
     }
     NANOINFER_CUDA_CHECK(cudaGetLastError());
 }
@@ -248,8 +282,7 @@ void rms_norm(const Tensor& input, const Tensor& weight, float epsilon, Tensor& 
         throw std::invalid_argument("RMSNorm requires a weight vector matching the positive input width");
     }
     detail::launch_rms_norm(input.data(), weight.data(), output.data(), input.shape().element_count() / width,
-                            width, epsilon, static_cast<int>(dtype_size(input.dtype())),
-                            stream.device(), stream.native_handle());
+                            width, epsilon, input.dtype(), stream.device(), stream.native_handle());
 }
 
 void apply_rope(const Tensor& input, const Tensor& cosine, const Tensor& sine, Tensor& output, const Stream& stream) {
@@ -265,7 +298,7 @@ void apply_rope(const Tensor& input, const Tensor& cosine, const Tensor& sine, T
         throw std::invalid_argument("RoPE tables must match the last two input dimensions");
     }
     detail::launch_rope(input.data(), cosine.data(), sine.data(), output.data(), input.shape().element_count(),
-                        length, width, static_cast<int>(dtype_size(input.dtype())), stream.device(), stream.native_handle());
+                        length, width, input.dtype(), stream.device(), stream.native_handle());
 }
 
 void silu(const Tensor& input, Tensor& output, const Stream& stream) {
@@ -274,7 +307,7 @@ void silu(const Tensor& input, Tensor& output, const Stream& stream) {
         throw std::invalid_argument("SiLU output must match the input shape");
     }
     detail::launch_activation(input.data(), nullptr, output.data(), input.shape().element_count(), false,
-                              static_cast<int>(dtype_size(input.dtype())), stream.device(), stream.native_handle());
+                              input.dtype(), stream.device(), stream.native_handle());
 }
 
 void swiglu(const Tensor& gate, const Tensor& up, Tensor& output, const Stream& stream) {
@@ -283,7 +316,7 @@ void swiglu(const Tensor& gate, const Tensor& up, Tensor& output, const Stream& 
         throw std::invalid_argument("SwiGLU gate, up and output shapes must match");
     }
     detail::launch_activation(gate.data(), up.data(), output.data(), gate.shape().element_count(), true,
-                              static_cast<int>(dtype_size(gate.dtype())), stream.device(), stream.native_handle());
+                              gate.dtype(), stream.device(), stream.native_handle());
 }
 
 void argmax_last(const Tensor& input, Tensor& output, const Stream& stream) {
@@ -293,7 +326,7 @@ void argmax_last(const Tensor& input, Tensor& output, const Stream& stream) {
         throw std::invalid_argument("Argmax output must be INT64 on the input device with the last dimension removed");
     }
     detail::launch_argmax(input.data(), static_cast<std::int64_t*>(output.data()), output.shape().element_count(),
-                          input.shape().extents().back(), static_cast<int>(dtype_size(input.dtype())),
+                          input.shape().extents().back(), input.dtype(),
                           stream.device(), stream.native_handle());
 }
 

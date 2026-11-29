@@ -23,8 +23,8 @@ def load_model(
     softmax: Callable[[torch.Tensor], torch.Tensor] | None = None,
     operators: CudaOperators | None = None,
 ) -> Qwen2Reference:
-    if dtype not in (torch.float32, torch.float16):
-        raise ValueError("Reference checkpoints can be loaded in FP32 or FP16")
+    if dtype not in (torch.float32, torch.float16, torch.bfloat16):
+        raise ValueError("Reference checkpoints can be loaded in FP32, FP16 or BF16")
     config = Qwen2Config.from_file(model_dir / "config.json")
     with torch.device("meta"):
         model = Qwen2Reference(config, embedding=embedding, softmax=softmax, operators=operators).requires_grad_(False)

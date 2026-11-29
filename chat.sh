@@ -58,6 +58,13 @@ export HF_HUB_CACHE="$HF_HOME/hub" HF_ASSETS_CACHE="$HF_HOME/assets" HF_XET_CACH
 export TMPDIR="$reference_cache/tmp"
 mkdir -p -- "$TMPDIR"
 
+# WSL pseudoterminals start with iutf8 off, so Backspace erases one byte of a
+# multi-byte character and leaves an invalid UTF-8 sequence. Interactive input()
+# uses the kernel line discipline, so enable UTF-8 erase for this terminal.
+if [[ -t 0 ]] && command -v stty >/dev/null 2>&1; then
+  stty iutf8 2>/dev/null || true
+fi
+
 find_native_binary() {
   local candidate
   if [[ -n "${NANOINFER_NATIVE_BINARY:-}" ]]; then

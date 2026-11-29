@@ -75,19 +75,22 @@ int main(int argc, char** argv) {
         using namespace nanoinfer;
         if (argc != 8) {
             throw std::invalid_argument(
-                "Usage: qwen_batch MODEL_DIR fp32|fp16 POLICY BLOCKS BLOCK_SIZE MAX_ACTIVE TOKEN_BUDGET\n"
+                "Usage: qwen_batch MODEL_DIR fp32|fp16|bf16 POLICY BLOCKS BLOCK_SIZE MAX_ACTIVE TOKEN_BUDGET\n"
                 "Each stdin line is MAX_NEW_TOKENS followed by whitespace-separated input token IDs");
         }
         const std::string_view precision = argv[2];
-        if (precision != "fp32" && precision != "fp16") {
-            throw std::invalid_argument("Precision must be fp32 or fp16");
+        if (precision != "fp32" && precision != "fp16" && precision != "bf16") {
+            throw std::invalid_argument("Precision must be fp32, fp16 or bf16");
         }
         const SchedulerConfig config{
             number<std::size_t>(argv[4]), number<std::size_t>(argv[5]), number<std::size_t>(argv[6]),
             number<std::size_t>(argv[7]), policy(argv[3]),
         };
         Qwen2Checkpoint checkpoint(argv[1]);
-        Qwen2Runtime runtime(checkpoint, Device::cuda(), precision == "fp32" ? DType::Float32 : DType::Float16);
+        const auto dtype = precision == "fp32" ? DType::Float32
+                         : precision == "bf16" ? DType::BFloat16
+                                               : DType::Float16;
+        Qwen2Runtime runtime(checkpoint, Device::cuda(), dtype);
         QwenScheduler scheduler(runtime, config);
         const auto requests = read_requests(scheduler);
         const auto elapsed_ms = [](std::chrono::steady_clock::time_point start) {

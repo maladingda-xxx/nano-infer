@@ -109,9 +109,10 @@ GemmDimensions detail::check_gemm_tensors(const Tensor& input, const Tensor& wei
     if (!device.is_cuda() || input.device() != device || weights.device() != device || output.device() != device) {
         throw std::invalid_argument("GEMM tensors and stream must use the same CUDA device");
     }
-    if ((input.dtype() != DType::Float32 && input.dtype() != DType::Float16) ||
+    if ((input.dtype() != DType::Float32 && input.dtype() != DType::Float16 &&
+         input.dtype() != DType::BFloat16) ||
         weights.dtype() != input.dtype() || output.dtype() != input.dtype()) {
-        throw std::invalid_argument("GEMM tensors must have the same FP32 or FP16 dtype");
+        throw std::invalid_argument("GEMM tensors must have the same FP32, FP16 or BF16 dtype");
     }
     if (output.shape() != gemm_output_shape(input.shape(), weights.shape())) {
         throw std::invalid_argument("GEMM output must have shape [M, N]");
@@ -159,6 +160,9 @@ void detail::launch_gemm(const void* input, const void* weights, void* output, G
 
 void gemm(const Tensor& input, const Tensor& weights, Tensor& output, const Stream& stream, GemmAlgorithm algorithm) {
     const auto dims = detail::check_gemm_tensors(input, weights, output, stream.device());
+    if (input.dtype() == DType::BFloat16) {
+        throw std::invalid_argument("Custom GEMM requires FP32 or FP16; use the cuBLAS backend for BF16");
+    }
     detail::launch_gemm(input.data(), weights.data(), output.data(), dims, static_cast<int>(dtype_size(input.dtype())),
                         algorithm, stream.device(), stream.native_handle());
 }

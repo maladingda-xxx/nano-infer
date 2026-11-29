@@ -4,11 +4,11 @@ The reference implements unpadded Qwen2 causal inference and greedy generation i
 
 ## Offline terminal chat
 
-Once the Python environment and local model are available, run `./chat.sh` from the project root. The launcher uses `$HOME/ai_infra/.venv/bin/python` or the project `.venv/bin/python`, and defaults to `/mnt/e/NanoInfer/models/Qwen2.5-0.5B-Instruct`. It enables offline mode and places cache and temporary files under `.cache/reference`.
+Once the Python environment and local model are available, run `./chat.sh` from the project root. The launcher uses `$HOME/ai_infra/.venv/bin/python` or the project `.venv/bin/python`, and prefers `/mnt/e/NanoInfer/models/Qwen2.5-1.5B-Instruct` when present, falling back to `/mnt/e/NanoInfer/models/Qwen2.5-0.5B-Instruct`. The native backend selects BF16 for the 1.5B checkpoint and FP16 for the 0.5B one unless `--dtype` overrides it. It enables offline mode and places cache and temporary files under `.cache/reference`.
 
 Enter a message and press Enter. The session loads the FP32 Reference weights once and includes the conversation history in each prompt. Use `/reset` to clear the history, `/exit` to quit, or Ctrl+C during generation to cancel the current turn. History lives in memory for that session.
 
-Use `--model-dir` or `NANOINFER_QWEN_MODEL` to select a different local checkpoint, and set `NANOINFER_PYTHON` to an absolute executable path to select another Python environment. `--max-new-tokens` defaults to 64. The formatted conversation and reserved reply must together fit within 1,024 tokens or the checkpoint's smaller context limit. For a long conversation, use `/reset` to start a new one.
+Use `--model-dir` or `NANOINFER_QWEN_MODEL` to select a different local checkpoint, and set `NANOINFER_PYTHON` to an absolute executable path to select another Python environment. The CPU Reference always uses FP32; `--dtype` only affects the native backend. `--max-new-tokens` defaults to 64. The formatted conversation and reserved reply must together fit within 1,024 tokens or the checkpoint's smaller context limit. For a long conversation, use `/reset` to start a new one.
 
 ## Storage and WSL prerequisites
 
@@ -37,7 +37,7 @@ export HF_HUB_CACHE="$HF_HOME/hub"
 export HF_XET_CACHE="$HF_HOME/xet"
 export HF_ASSETS_CACHE="$HF_HOME/assets"
 export HF_HUB_DISABLE_XET=1
-export NANOINFER_QWEN_MODEL=/mnt/e/NanoInfer/models/Qwen2.5-0.5B-Instruct
+export NANOINFER_QWEN_MODEL=/mnt/e/NanoInfer/models/Qwen2.5-1.5B-Instruct
 mkdir -p "$TMPDIR" "$PIP_CACHE_DIR" "$XDG_CACHE_HOME" "$HF_HOME"
 ```
 
@@ -91,9 +91,17 @@ SHA256
 
 If `snapshot_download` times out, fetch the remaining pinned files directly with `curl --retry` and `--continue-at -` into `$NANOINFER_QWEN_MODEL`, then rerun the SHA-256 check. In some networks `hf-mirror.com` redirects to `huggingface.co`, so it is not always an independent source.
 
-## FP32 parity and FP16 GPU acceptance
+### Qwen2.5-1.5B-Instruct
+
+The chat launcher prefers this checkpoint when it is present. It is a single `model.safetensors` of 3,087,467,144 bytes with SHA-256 `dd924a11b4c220f385b51ffa522daea7c9f3d850e31b162bb5661df483c6d3ee`. ModelScope and hf-mirror both serve the file set shown above, including `tokenizer.json`, `vocab.json` and `merges.txt`.
+
+The 1.5B checkpoint runs in BF16 by default. Its MLP intermediates exceed the FP16 range, and both the PyTorch Reference and Hugging Face return NaN in FP16 even though the FP32 residual stream stays below 6,636. BF16 keeps the FP32 exponent range and matches the checkpoint's native precision, so `./chat.sh` selects it automatically when `hidden_size` exceeds 1024. `--dtype fp32` remains a slower fallback; `--dtype fp16` is only valid for the 0.5B checkpoint.
+
+## Precision parity and GPU acceptance
 
 Run the parity test on CPU with the same token IDs and eager attention in Transformers. It compares embeddings, every block, final normalization, all logits and greedy continuation IDs on fixed Chinese and English prompts. Models load sequentially to stay within the WSL memory budget.
+
+The 0.5B checkpoint passes both FP32 and FP16. The 1.5B checkpoint passes FP32 parity (maximum logit difference 8.68e-5 against Hugging Face with identical argmax). Its BF16 Reference matches Hugging Face BF16 bit-for-bit; the native BF16 layer outputs stay within about half a BF16 ulp and its top-64 logits remain inside the BF16 accumulation bound. Its FP16 stage is not applicable because both implementations return NaN.
 
 ```bash
 export HF_HUB_OFFLINE=1

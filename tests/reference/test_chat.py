@@ -1,4 +1,6 @@
 import io
+import json
+import os
 import tempfile
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
@@ -6,7 +8,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from nano_infer.chat import load_reference_chat, run_chat
+from nano_infer.chat import default_model_dir, load_reference_chat, resolve_dtype, run_chat
 from nano_infer.native_chat import NativeChatSession
 
 
@@ -157,3 +159,24 @@ class ChatTest(unittest.TestCase):
                 self.assertIsNone(session.last_metrics)
             finally:
                 session.close()
+
+
+class ModelSelectionTests(unittest.TestCase):
+    def test_auto_dtype_follows_hidden_width(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "config.json").write_text(json.dumps({"hidden_size": 896}), encoding="utf-8")
+            self.assertEqual(resolve_dtype(root, "auto"), "fp16")
+            (root / "config.json").write_text(json.dumps({"hidden_size": 1536}), encoding="utf-8")
+            self.assertEqual(resolve_dtype(root, "auto"), "bf16")
+            self.assertEqual(resolve_dtype(root, "fp32"), "fp32")
+
+    def test_explicit_dtype_wins_and_missing_config_defaults_to_bf16(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.assertEqual(resolve_dtype(root, "auto"), "bf16")
+            self.assertEqual(resolve_dtype(root, "fp16"), "fp16")
+
+    def test_model_dir_environment_override(self):
+        with patch.dict(os.environ, {"NANOINFER_QWEN_MODEL": "/tmp/model"}):
+            self.assertEqual(default_model_dir(), Path("/tmp/model"))

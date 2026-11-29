@@ -8,9 +8,9 @@
 
 namespace nanoinfer::detail {
 
-inline void check_float_device(Device device, int element_bytes) {
-    if (!device.is_cuda() || (element_bytes != 2 && element_bytes != 4)) {
-        throw std::invalid_argument("Operator requires CUDA FP32 or FP16 input");
+inline void check_float_device(Device device, DType dtype) {
+    if (!device.is_cuda() || (dtype != DType::Float32 && dtype != DType::Float16 && dtype != DType::BFloat16)) {
+        throw std::invalid_argument("Operator requires CUDA FP32, FP16 or BF16 input");
     }
 }
 
@@ -23,8 +23,9 @@ inline std::size_t checked_product(std::size_t first, std::size_t second) {
 
 inline void check_tensors(const Tensor& input, std::initializer_list<const Tensor*> others, Device device) {
     if (!device.is_cuda() || input.device() != device ||
-        (input.dtype() != DType::Float32 && input.dtype() != DType::Float16)) {
-        throw std::invalid_argument("Operator requires CUDA FP32 or FP16 input on the stream device");
+        (input.dtype() != DType::Float32 && input.dtype() != DType::Float16 &&
+         input.dtype() != DType::BFloat16)) {
+        throw std::invalid_argument("Operator requires CUDA FP32, FP16 or BF16 input on the stream device");
     }
     for (const auto* tensor : others) {
         if (tensor->device() != device || tensor->dtype() != input.dtype()) {

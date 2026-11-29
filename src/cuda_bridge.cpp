@@ -24,6 +24,16 @@ int translate_errors(Launch launch, char* error, std::size_t error_size) noexcep
     return 1;
 }
 
+nanoinfer::DType bridge_dtype(int element_bytes) {
+    if (element_bytes == 4) {
+        return nanoinfer::DType::Float32;
+    }
+    if (element_bytes == 2) {
+        return nanoinfer::DType::Float16;
+    }
+    throw std::invalid_argument("Unsupported element size");
+}
+
 }  // namespace
 
 // Private C ABI for the Python bridge. Exceptions never cross the boundary.
@@ -63,7 +73,7 @@ extern "C" int nanoinfer_softmax_last(
     const void* input, void* output, std::size_t rows, std::size_t width, int element_bytes,
     int device_index, cudaStream_t stream, char* error, std::size_t error_size) noexcept {
     return translate_errors([&] {
-        nanoinfer::detail::launch_softmax(input, output, rows, width, element_bytes,
+        nanoinfer::detail::launch_softmax(input, output, rows, width, bridge_dtype(element_bytes),
                                           nanoinfer::Device::cuda(device_index), stream);
     }, error, error_size);
 }
@@ -72,7 +82,7 @@ extern "C" int nanoinfer_rms_norm(
     const void* input, const void* weight, void* output, std::size_t rows, std::size_t width, float epsilon,
     int element_bytes, int device_index, cudaStream_t stream, char* error, std::size_t error_size) noexcept {
     return translate_errors([&] {
-        nanoinfer::detail::launch_rms_norm(input, weight, output, rows, width, epsilon, element_bytes,
+        nanoinfer::detail::launch_rms_norm(input, weight, output, rows, width, epsilon, bridge_dtype(element_bytes),
                                            nanoinfer::Device::cuda(device_index), stream);
     }, error, error_size);
 }
@@ -82,7 +92,7 @@ extern "C" int nanoinfer_rope(
     std::size_t length, std::size_t width, int element_bytes, int device_index, cudaStream_t stream,
     char* error, std::size_t error_size) noexcept {
     return translate_errors([&] {
-        nanoinfer::detail::launch_rope(input, cosine, sine, output, count, length, width, element_bytes,
+        nanoinfer::detail::launch_rope(input, cosine, sine, output, count, length, width, bridge_dtype(element_bytes),
                                        nanoinfer::Device::cuda(device_index), stream);
     }, error, error_size);
 }
@@ -94,7 +104,7 @@ extern "C" int nanoinfer_activation(
         if (fused != 0 && fused != 1) {
             throw std::invalid_argument("Unsupported activation operation");
         }
-        nanoinfer::detail::launch_activation(input, up, output, count, fused == 1, element_bytes,
+        nanoinfer::detail::launch_activation(input, up, output, count, fused == 1, bridge_dtype(element_bytes),
                                              nanoinfer::Device::cuda(device_index), stream);
     }, error, error_size);
 }
@@ -103,8 +113,8 @@ extern "C" int nanoinfer_argmax(
     const void* input, void* output, std::size_t rows, std::size_t width, int element_bytes,
     int device_index, cudaStream_t stream, char* error, std::size_t error_size) noexcept {
     return translate_errors([&] {
-        nanoinfer::detail::launch_argmax(input, static_cast<std::int64_t*>(output), rows, width, element_bytes,
-                                         nanoinfer::Device::cuda(device_index), stream);
+        nanoinfer::detail::launch_argmax(input, static_cast<std::int64_t*>(output), rows, width,
+                                         bridge_dtype(element_bytes), nanoinfer::Device::cuda(device_index), stream);
     }, error, error_size);
 }
 
@@ -116,6 +126,6 @@ extern "C" int nanoinfer_gqa_attention(
     return translate_errors([&] {
         nanoinfer::detail::launch_attention(query, key, value, scores, probabilities, output,
                                              {batch, query_heads, kv_heads, queries, keys, width, query_start},
-                                             element_bytes, nanoinfer::Device::cuda(device_index), stream);
+                                             bridge_dtype(element_bytes), nanoinfer::Device::cuda(device_index), stream);
     }, error, error_size);
 }

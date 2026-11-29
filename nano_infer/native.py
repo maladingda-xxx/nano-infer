@@ -19,7 +19,7 @@ def main() -> int:
     parser.add_argument("--binary", type=Path, required=True)
     parser.add_argument("--model-dir", type=Path, required=True)
     parser.add_argument("--prompt", required=True)
-    parser.add_argument("--dtype", choices=("fp32", "fp16"), default="fp16")
+    parser.add_argument("--dtype", choices=("fp32", "fp16", "bf16"), default="fp16")
     parser.add_argument("--max-new-tokens", type=int, default=64)
     parser.add_argument("--uncached", action="store_true", help="Recompute the whole prefix at each step")
     parser.add_argument("--benchmark", action="store_true")

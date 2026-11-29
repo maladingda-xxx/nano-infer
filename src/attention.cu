@@ -6,6 +6,7 @@
 #include "reduction_block.cuh"
 #include "softmax_launcher.hpp"
 
+#include <cuda_bf16.h>
 #include <cuda_fp16.h>
 
 #include <algorithm>
@@ -81,7 +82,8 @@ __global__ void weighted_values(const Value* probabilities, const Value* value, 
 
 template <typename Value>
 void dispatch_attention(const void* query, const void* key, const void* value, void* scores, void* probabilities,
-                        void* output, AttentionDimensions dims, std::size_t rows, Device device, cudaStream_t stream) {
+                        void* output, AttentionDimensions dims, std::size_t rows, DType dtype, Device device,
+                        cudaStream_t stream) {
     const auto score_count = rows * dims.keys;
     const auto output_count = rows * dims.width;
     const auto head_group = dims.query_heads / dims.kv_heads;
@@ -91,7 +93,7 @@ void dispatch_attention(const void* query, const void* key, const void* value, v
         score_count, dims, head_group, scale);
     NANOINFER_CUDA_CHECK(cudaGetLastError());
 
-    detail::launch_softmax(scores, probabilities, rows, dims.keys, sizeof(Value), device, stream);
+    detail::launch_softmax(scores, probabilities, rows, dims.keys, dtype, device, stream);
 
     weighted_values<<<blocks_for(output_count, reduction_threads), reduction_threads, 0, stream>>>(
         static_cast<const Value*>(probabilities), static_cast<const Value*>(value), static_cast<Value*>(output),
@@ -102,9 +104,10 @@ void dispatch_attention(const void* query, const void* key, const void* value, v
 }  // namespace
 
 void detail::launch_attention(const void* query, const void* key, const void* value, void* scores,
-                              void* probabilities, void* output, AttentionDimensions dims, int element_bytes,
+                              void* probabilities, void* output, AttentionDimensions dims, DType dtype,
                               Device device, cudaStream_t stream) {
-    check_float_device(device, element_bytes);
+    check_float_device(device, dtype);
+    const auto element_bytes = static_cast<int>(dtype_size(dtype));
     if (dims.kv_heads == 0 || dims.query_heads == 0 || dims.query_heads % dims.kv_heads != 0 || dims.width == 0) {
         throw std::invalid_argument("Attention requires positive compatible head counts and head width");
     }
@@ -134,10 +137,17 @@ void detail::launch_attention(const void* query, const void* key, const void* va
     checked_product(checked_product(kv_rows, dims.width), element_bytes);
 
     const CudaDeviceGuard guard(device);
-    if (element_bytes == 4) {
-        dispatch_attention<float>(query, key, value, scores, probabilities, output, dims, rows, device, stream);
-    } else {
-        dispatch_attention<__half>(query, key, value, scores, probabilities, output, dims, rows, device, stream);
+    switch (dtype) {
+        case DType::Float32:
+            dispatch_attention<float>(query, key, value, scores, probabilities, output, dims, rows, dtype, device, stream);
+            break;
+        case DType::Float16:
+            dispatch_attention<__half>(query, key, value, scores, probabilities, output, dims, rows, dtype, device, stream);
+            break;
+        case DType::BFloat16:
+            dispatch_attention<__nv_bfloat16>(
+                query, key, value, scores, probabilities, output, dims, rows, dtype, device, stream);
+            break;
     }
 }
 
@@ -159,7 +169,7 @@ void gqa_attention(const Tensor& query, const Tensor& key, const Tensor& value, 
     }
     detail::launch_attention(query.data(), key.data(), value.data(), scores.data(), probabilities.data(), output.data(),
                              {q[0], q[1], k[1], q[2], k[2], q[3], query_start},
-                             static_cast<int>(dtype_size(query.dtype())), stream.device(), stream.native_handle());
+                             query.dtype(), stream.device(), stream.native_handle());
 }
 
 }  // namespace nanoinfer

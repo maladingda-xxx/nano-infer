@@ -1,6 +1,7 @@
 """Chat with the local Qwen checkpoint on the native GPU engine or CPU Reference."""
 
 import argparse
+import json
 import os
 import sys
 from collections.abc import Callable
@@ -11,7 +12,41 @@ from typing import Protocol
 # The CPU Reference materializes attention scores for the entire prefix on each step.
 CONTEXT_LIMIT = 1024
 NATIVE_CONTEXT_LIMIT = 2048
+DEFAULT_MODEL_DIRS = (
+    Path("/mnt/e/NanoInfer/models/Qwen2.5-1.5B-Instruct"),
+    Path("/mnt/e/NanoInfer/models/Qwen2.5-0.5B-Instruct"),
+)
 Reply = Callable[[list[dict[str, str]]], str]
+
+
+def default_model_dir() -> Path:
+    """Prefer the 1.5B checkpoint and fall back to the 0.5B one."""
+    override = os.environ.get("NANOINFER_QWEN_MODEL")
+    if override:
+        return Path(override)
+    for candidate in DEFAULT_MODEL_DIRS:
+        if (candidate / "model.safetensors").is_file():
+            return candidate
+    return DEFAULT_MODEL_DIRS[-1]
+
+
+def resolve_dtype(model_dir: Path, dtype: str) -> str:
+    """Select BF16 for checkpoints whose MLP intermediates overflow FP16.
+
+    Qwen2.5-1.5B keeps its residual stream below the FP16 range but its MLP
+    intermediates exceed it, so both the PyTorch Reference and Hugging Face
+    produce NaN in FP16. BF16 shares FP32's exponent range and matches the
+    checkpoint's native precision, so hidden widths above 1024 default to it.
+    The 0.5B checkpoint (hidden 896) stays on FP16.
+    """
+    if dtype != "auto":
+        return dtype
+    try:
+        config = json.loads((model_dir / "config.json").read_text())
+        hidden = int(config["hidden_size"])
+    except (OSError, ValueError, TypeError, KeyError):
+        return "bf16"
+    return "fp16" if 0 < hidden <= 1024 else "bf16"
 
 
 class ChatSession(Protocol):
@@ -100,7 +135,11 @@ def run_chat(
                 # WSL stdin may retain malformed bytes as surrogate code points.
                 prompt.encode("utf-8")
             except UnicodeError:
-                print("本轮输入含有无效的 UTF-8 字节，请重新输入或粘贴消息。", file=sys.stderr, flush=True)
+                print(
+                    "本轮输入含有无效的 UTF-8 字节，已丢弃本轮输入。"
+                    "若反复出现，请确认终端编码为 UTF-8 并执行 stty iutf8 后重试。",
+                    file=sys.stderr, flush=True,
+                )
                 continue
             except (EOFError, KeyboardInterrupt):
                 print()
@@ -144,14 +183,19 @@ def run_chat(
 
 def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(prog="./chat.sh", description=__doc__)
-    default_model = os.environ.get("NANOINFER_QWEN_MODEL") or "/mnt/e/NanoInfer/models/Qwen2.5-0.5B-Instruct"
-    parser.add_argument("--model-dir", type=Path, default=default_model, help="Local checkpoint directory")
+    parser.add_argument(
+        "--model-dir", type=Path, default=default_model_dir(),
+        help="Local checkpoint directory (default: 1.5B when present, otherwise 0.5B)",
+    )
     parser.add_argument(
         "--backend", choices=("native", "cpu"), default=os.environ.get("NANOINFER_CHAT_BACKEND", "native"),
         help="Use the native GPU engine with KV cache or the CPU Reference (default: native)",
     )
     parser.add_argument("--binary", type=Path, help="Native qwen_chat executable")
-    parser.add_argument("--dtype", choices=("fp16", "fp32"), default="fp16", help="Native weight precision")
+    parser.add_argument(
+        "--dtype", choices=("auto", "fp16", "fp32", "bf16"), default="auto",
+        help="Native weight precision; auto uses FP16 up to hidden 1024 and BF16 above",
+    )
     parser.add_argument("--context", type=int, default=NATIVE_CONTEXT_LIMIT, help="Native KV cache capacity")
     parser.add_argument("--max-new-tokens", type=int, help="Maximum new tokens per reply")
     parser.add_argument("--temperature", type=float, default=0.0, help="Sampling temperature; 0 selects greedily")
@@ -159,7 +203,9 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--top-p", type=float, default=1.0, help="Native nucleus sampling threshold")
     parser.add_argument("--seed", type=int, default=0, help="Native sampling seed")
     parser.add_argument("--metrics", action="store_true", help="Print cache reuse and decode metrics per turn")
-    return parser.parse_args(argv)
+    args = parser.parse_args(argv)
+    args.dtype = resolve_dtype(args.model_dir, args.dtype)
+    return args
 
 
 def main(argv: list[str] | None = None) -> int:

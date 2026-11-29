@@ -53,8 +53,8 @@ void CublasGemm::run(const Tensor& input, const Tensor& weights, Tensor& output)
 
 void CublasGemm::run(const void* input, const void* weights, void* output, std::size_t rows, std::size_t columns,
                      std::size_t inner, DType dtype, bool fp32_output) const {
-    if (dtype != DType::Float32 && dtype != DType::Float16) {
-        throw std::invalid_argument("cuBLAS GEMM requires FP32 or FP16 inputs");
+    if (dtype != DType::Float32 && dtype != DType::Float16 && dtype != DType::BFloat16) {
+        throw std::invalid_argument("cuBLAS GEMM requires FP32, FP16 or BF16 inputs");
     }
     const auto device = stream_.device();
     const auto bytes = static_cast<int>(dtype_size(fp32_output ? DType::Float32 : dtype));
@@ -63,7 +63,9 @@ void CublasGemm::run(const void* input, const void* weights, void* output, std::
     }
 
     const detail::CudaDeviceGuard guard(device);
-    const auto type = dtype == DType::Float16 ? CUDA_R_16F : CUDA_R_32F;
+    const auto type = dtype == DType::Float32 ? CUDA_R_32F
+                    : dtype == DType::Float16 ? CUDA_R_16F
+                                              : CUDA_R_16BF;
     const auto out_type = fp32_output ? CUDA_R_32F : type;
     const auto m = static_cast<int>(rows);
     const auto n = static_cast<int>(columns);

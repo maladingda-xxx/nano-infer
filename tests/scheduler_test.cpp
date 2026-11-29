@@ -78,11 +78,14 @@ void check_cancel(Qwen2Runtime& runtime) {
 
 int main(int argc, char** argv) {
     try {
-        if (argc != 3 || (std::string_view(argv[2]) != "fp32" && std::string_view(argv[2]) != "fp16")) {
-            throw std::invalid_argument("Usage: scheduler_test MODEL_DIR fp32|fp16");
+        if (argc != 3 || (std::string_view(argv[2]) != "fp32" && std::string_view(argv[2]) != "fp16" &&
+                          std::string_view(argv[2]) != "bf16")) {
+            throw std::invalid_argument("Usage: scheduler_test MODEL_DIR fp32|fp16|bf16");
         }
         Qwen2Checkpoint checkpoint(argv[1]);
-        const auto dtype = std::string_view(argv[2]) == "fp32" ? DType::Float32 : DType::Float16;
+        const auto dtype = std::string_view(argv[2]) == "fp32" ? DType::Float32
+                         : std::string_view(argv[2]) == "bf16" ? DType::BFloat16
+                                                               : DType::Float16;
         Qwen2Runtime runtime(checkpoint, Device::cuda(), dtype);
         compare_policies(runtime);
         check_cancel(runtime);
